@@ -11,8 +11,19 @@ class BrandMark extends StatelessWidget {
         width: large ? 54 : 35,
         height: large ? 54 : 35,
         decoration: BoxDecoration(
-          color: _forest,
+          gradient: const LinearGradient(
+            colors: [_forest, Color(0xFF388263)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
           borderRadius: BorderRadius.circular(large ? 18 : 11),
+          boxShadow: [
+            BoxShadow(
+              color: _forest.withValues(alpha: .18),
+              blurRadius: 14,
+              offset: const Offset(0, 6),
+            ),
+          ],
         ),
         child: Icon(Icons.spa_rounded, color: _lime, size: large ? 30 : 21),
       ),
@@ -57,26 +68,41 @@ class PageBody extends StatelessWidget {
   final double maxWidth;
   const PageBody({super.key, required this.children, this.maxWidth = 1280});
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder:
-        (context, c) => SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            c.maxWidth < 600 ? 20 : 32,
-            28,
-            c.maxWidth < 600 ? 20 : 32,
-            32,
-          ),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: maxWidth),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: children,
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder:
+          (context, c) => SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              c.maxWidth < 600 ? 20 : 32,
+              28,
+              c.maxWidth < 600 ? 20 : 32,
+              32,
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxWidth),
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0, end: 1),
+                  duration: const Duration(milliseconds: 420),
+                  curve: Curves.easeOutCubic,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: children,
+                  ),
+                  builder:
+                      (context, progress, child) => Opacity(
+                        opacity: progress,
+                        child: Transform.translate(
+                          offset: Offset(0, 12 * (1 - progress)),
+                          child: child,
+                        ),
+                      ),
+                ),
               ),
             ),
           ),
-        ),
-  );
+    );
+  }
 }
 
 class PageHeading extends StatelessWidget {
@@ -155,16 +181,41 @@ class Panel extends StatelessWidget {
     this.color = Colors.white,
   });
   @override
-  Widget build(BuildContext context) => Material(
-    color: color,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(22),
-      side: BorderSide(
-        color: color == Colors.white ? _line : Colors.transparent,
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(22);
+    return Material(
+      color: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: radius),
+      child: Container(
+        decoration: BoxDecoration(
+          color: color == Colors.white ? null : color,
+          gradient:
+              color == Colors.white
+                  ? const LinearGradient(
+                    colors: [Colors.white, Color(0xFFF8FBF8)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  )
+                  : null,
+          borderRadius: radius,
+          border: Border.all(
+            color: color == Colors.white ? _line : Colors.transparent,
+          ),
+          boxShadow:
+              color == Colors.white
+                  ? [
+                    BoxShadow(
+                      color: _forest.withValues(alpha: .035),
+                      blurRadius: 18,
+                      offset: const Offset(0, 7),
+                    ),
+                  ]
+                  : null,
+        ),
+        child: Padding(padding: padding, child: child),
       ),
-    ),
-    child: Padding(padding: padding, child: child),
-  );
+    );
+  }
 }
 
 class SectionHeading extends StatelessWidget {
@@ -534,8 +585,31 @@ String greeting(DateTime date) =>
         : date.hour < 18
         ? 'Selamat sore'
         : 'Selamat malam';
-void go(BuildContext context, Widget page) =>
-    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
+void go(BuildContext context, Widget page) => Navigator.push(
+  context,
+  PageRouteBuilder<void>(
+    transitionDuration: const Duration(milliseconds: 360),
+    reverseTransitionDuration: const Duration(milliseconds: 280),
+    pageBuilder: (_, _, _) => page,
+    transitionsBuilder: (_, animation, _, child) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      );
+      return FadeTransition(
+        opacity: curved,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(.025, .015),
+            end: Offset.zero,
+          ).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  ),
+);
 void showSnack(BuildContext context, String message) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()

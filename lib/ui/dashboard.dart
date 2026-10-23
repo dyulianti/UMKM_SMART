@@ -427,7 +427,7 @@ class RevenueCard extends StatelessWidget {
     child: Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
-          colors: [_forest, Color(0xFF295746)],
+          colors: [_forest, Color(0xFF286B55), Color(0xFF438365)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -459,14 +459,31 @@ class RevenueCard extends StatelessWidget {
               FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
-                child: Text(
-                  rupiah(summary.revenue),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 36,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -1.3,
-                    height: 1.1,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 320),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder:
+                      (child, animation) => FadeTransition(
+                        opacity: animation,
+                        child: ScaleTransition(
+                          scale: Tween<double>(
+                            begin: .97,
+                            end: 1,
+                          ).animate(animation),
+                          child: child,
+                        ),
+                      ),
+                  child: Text(
+                    rupiah(summary.revenue),
+                    key: ValueKey(summary.revenue),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 36,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -1.3,
+                      height: 1.1,
+                    ),
                   ),
                 ),
               ),
@@ -565,13 +582,29 @@ class MetricCard extends StatelessWidget {
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
-          child: Text(
-            value,
-            style: TextStyle(
-              fontSize: 23,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -.6,
-              color: color == _red ? _red : _ink,
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 300),
+            switchInCurve: Curves.easeOutCubic,
+            transitionBuilder:
+                (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, .12),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                ),
+            child: Text(
+              value,
+              key: ValueKey(value),
+              style: TextStyle(
+                fontSize: 23,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -.6,
+                color: color == _red ? _red : _ink,
+              ),
             ),
           ),
         ),
@@ -605,8 +638,20 @@ class QuickAction extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(17),
         decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [Colors.white, Color.lerp(background, Colors.white, .8)!],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
           border: Border.all(color: _line),
           borderRadius: BorderRadius.circular(17),
+          boxShadow: [
+            BoxShadow(
+              color: _forest.withValues(alpha: .035),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

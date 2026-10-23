@@ -17,8 +17,8 @@ const _green = Color(0xFF32765E);
 const _lime = Color(0xFFD9F279);
 const _ink = Color(0xFF203830);
 const _muted = Color(0xFF78837C);
-const _canvas = Color(0xFFF6F7F2);
-const _line = Color(0xFFE7EBE3);
+const _canvas = Color(0xFFF3F7F3);
+const _line = Color(0xFFE4ECE6);
 const _orange = Color(0xFFB77928);
 const _red = Color(0xFFBD5550);
 
@@ -245,29 +245,44 @@ class _MainShellState extends State<MainShell> {
                       Padding(
                         padding: const EdgeInsets.only(bottom: 7),
                         child: Material(
-                          color: index == i ? _forest : Colors.transparent,
+                          color: Colors.transparent,
                           borderRadius: BorderRadius.circular(13),
-                          child: ListTile(
-                            shape: RoundedRectangleBorder(
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            decoration: BoxDecoration(
+                              gradient:
+                                  index == i
+                                      ? const LinearGradient(
+                                        colors: [_forest, Color(0xFF34785D)],
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                      )
+                                      : null,
                               borderRadius: BorderRadius.circular(13),
                             ),
-                            leading: Icon(
-                              icons[i],
-                              size: 21,
-                              color: index == i ? _lime : _muted,
-                            ),
-                            title: Text(
-                              labels[i],
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: index == i ? Colors.white : _muted,
-                                fontWeight:
-                                    index == i
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
+                            child: ListTile(
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(13),
                               ),
+                              leading: Icon(
+                                icons[i],
+                                size: 21,
+                                color: index == i ? _lime : _muted,
+                              ),
+                              title: Text(
+                                labels[i],
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: index == i ? Colors.white : _muted,
+                                  fontWeight:
+                                      index == i
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                ),
+                              ),
+                              onTap: () => setState(() => index = i),
                             ),
-                            onTap: () => setState(() => index = i),
                           ),
                         ),
                       ),
@@ -340,7 +355,11 @@ class _MainShellState extends State<MainShell> {
                             vertical: wide ? 20 : 15,
                           ),
                           decoration: const BoxDecoration(
-                            color: Colors.white,
+                            gradient: LinearGradient(
+                              colors: [Colors.white, Color(0xFFF8FBF8)],
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                            ),
                             border: Border(bottom: BorderSide(color: _line)),
                           ),
                           child: Row(
@@ -429,7 +448,46 @@ class _MainShellState extends State<MainShell> {
                             ],
                           ),
                         Expanded(
-                          child: IndexedStack(index: index, children: pages),
+                          child: DecoratedBox(
+                            decoration: const BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [Color(0xFFFBFCFA), _canvas],
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                              ),
+                            ),
+                            child: Stack(
+                              children: [
+                                for (var i = 0; i < pages.length; i++)
+                                  Positioned.fill(
+                                    child: Offstage(
+                                      offstage: index != i,
+                                      child: AnimatedOpacity(
+                                        opacity: index == i ? 1 : 0,
+                                        duration: const Duration(
+                                          milliseconds: 280,
+                                        ),
+                                        curve: Curves.easeOutCubic,
+                                        child: AnimatedSlide(
+                                          offset:
+                                              index == i
+                                                  ? Offset.zero
+                                                  : const Offset(.015, 0),
+                                          duration: const Duration(
+                                            milliseconds: 300,
+                                          ),
+                                          curve: Curves.easeOutCubic,
+                                          child: IgnorePointer(
+                                            ignoring: index != i,
+                                            child: pages[i],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -450,33 +508,48 @@ class _MainShellState extends State<MainShell> {
       bottomNavigationBar:
           wide
               ? null
-              : NavigationBar(
-                selectedIndex: index,
-                onDestinationSelected: (value) => setState(() => index = value),
-                backgroundColor: Colors.white,
-                surfaceTintColor: Colors.transparent,
-                indicatorColor: const Color(0xFFE7EFCF),
-                height: 72,
-                labelTextStyle: WidgetStateProperty.resolveWith(
-                  (states) => TextStyle(
-                    fontSize: 10,
-                    fontWeight:
-                        states.contains(WidgetState.selected)
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                    color:
-                        states.contains(WidgetState.selected)
-                            ? _forest
-                            : _muted,
+              : Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Colors.white, Color(0xFFF1F7F2)],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
                   ),
                 ),
-                destinations: [
-                  for (var i = 0; i < labels.length; i++)
-                    NavigationDestination(
-                      icon: Icon(icons[i], size: 22),
-                      label: labels[i],
+                child: NavigationBar(
+                  selectedIndex: index,
+                  onDestinationSelected:
+                      (value) => setState(() => index = value),
+                  backgroundColor: Colors.transparent,
+                  surfaceTintColor: Colors.transparent,
+                  indicatorColor: const Color(0xFFDCEFD8),
+                  height: 72,
+                  labelTextStyle: WidgetStateProperty.resolveWith(
+                    (states) => TextStyle(
+                      fontSize: 10,
+                      fontWeight:
+                          states.contains(WidgetState.selected)
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                      color:
+                          states.contains(WidgetState.selected)
+                              ? _forest
+                              : _muted,
                     ),
-                ],
+                  ),
+                  destinations: [
+                    for (var i = 0; i < labels.length; i++)
+                      NavigationDestination(
+                        icon: AnimatedScale(
+                          scale: index == i ? 1.08 : 1,
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutBack,
+                          child: Icon(icons[i], size: 22),
+                        ),
+                        label: labels[i],
+                      ),
+                  ],
+                ),
               ),
     );
   }

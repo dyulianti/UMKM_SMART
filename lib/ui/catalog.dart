@@ -225,7 +225,19 @@ class ProductCard extends StatelessWidget {
         padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(19),
+          gradient: const LinearGradient(
+            colors: [Colors.white, Color(0xFFF7FAF7)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
           border: Border.all(color: _line),
+          boxShadow: [
+            BoxShadow(
+              color: _forest.withValues(alpha: .04),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -234,7 +246,18 @@ class ProductCard extends StatelessWidget {
               height: 110,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: const Color(0xFFF7F7F1),
+                gradient: LinearGradient(
+                  colors: [
+                    const Color(0xFFF7F7F1),
+                    Color.lerp(
+                      const Color(0xFFF7F7F1),
+                      const Color(0xFFE7F0E8),
+                      .55,
+                    )!,
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
                 borderRadius: BorderRadius.circular(13),
               ),
               child: ProductArt(product: product, size: 78),

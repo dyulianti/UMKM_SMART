@@ -1,3 +1,7 @@
+import 'test_data.dart';
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -11,10 +15,76 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
     store = UmkmStore(clock: () => now);
+    seedTestData(store);
   });
   tearDown(() async {
     await store.saved;
     store.dispose();
+  });
+
+  test(
+    'fresh installation registers an owner without example records',
+    () async {
+      final fresh = UmkmStore(clock: () => now);
+      await fresh.load();
+      expect(fresh.users, isEmpty);
+      expect(fresh.products, isEmpty);
+      expect(fresh.sales, isEmpty);
+      expect(fresh.expenses, isEmpty);
+      expect(fresh.isDemo, isFalse);
+      await fresh.registerAccount(
+        name: 'Rani',
+        username: 'rani',
+        password: 'rahasia123',
+        initialProfile: const BusinessProfile(
+          businessName: 'Warung Rani',
+          ownerName: 'Rani',
+          category: 'Makanan',
+          address: '',
+          phone: '',
+        ),
+      );
+      await fresh.saved;
+      final reopened = UmkmStore(clock: () => now);
+      await reopened.load();
+      expect(reopened.users.single.username, 'rani');
+      expect(reopened.profile.businessName, 'Warung Rani');
+      expect(reopened.products, isEmpty);
+      expect(reopened.sales, isEmpty);
+      expect(reopened.expenses, isEmpty);
+      fresh.dispose();
+      reopened.dispose();
+    },
+  );
+
+  test('legacy examples are removed while user records survive', () async {
+    store.saveProduct(
+      const Product(
+        id: 'real-product',
+        name: 'Produk saya',
+        category: 'Makanan',
+        cost: 1000,
+        price: 2000,
+        stock: 10,
+        minStock: 1,
+      ),
+    );
+    await store.saved;
+    final prefs = SharedPreferencesAsync();
+    final legacy =
+        jsonDecode((await prefs.getString(UmkmStore.storageKey))!)
+            as Map<String, dynamic>;
+    legacy['version'] = 2;
+    legacy['isDemo'] = true;
+    await prefs.setString(UmkmStore.storageKey, jsonEncode(legacy));
+    final reopened = UmkmStore(clock: () => now);
+    await reopened.load();
+    expect(reopened.users, isEmpty);
+    expect(reopened.products.single.id, 'real-product');
+    expect(reopened.sales, isEmpty);
+    expect(reopened.expenses, isEmpty);
+    expect(reopened.isLoggedIn, isFalse);
+    reopened.dispose();
   });
 
   test(
@@ -42,6 +112,7 @@ void main() {
     expect(store.checkout({'p1': 0}, 'QRIS'), isNull);
     expect(store.checkout({}, 'Tunai'), isNull);
     expect(store.checkout({'p1': 1}, 'invalid'), isNull);
+    expect(store.checkout({'p1': 1}, 'Transfer'), isNull);
   });
 
   test(
@@ -99,7 +170,7 @@ void main() {
     () async {
       store.setTarget(8000000);
       store.restock('p1', 5);
-      final sale = store.checkout({'p1': 2, 'p4': 1}, 'Transfer')!;
+      final sale = store.checkout({'p1': 2, 'p4': 1}, 'QRIS')!;
       store.addExpense(
         category: 'Transportasi',
         note: 'Kurir',
@@ -127,8 +198,28 @@ void main() {
     await prefs.setString(UmkmStore.storageKey, '{broken');
     await store.load();
     expect(store.loadFailed, isTrue);
+    expect(store.storageError, contains('FormatException'));
     expect(await prefs.getString(UmkmStore.storageKey), '{broken');
   });
+
+  test(
+    'unreadable connection settings do not block local business data',
+    () async {
+      store.setTarget(8000000);
+      await store.saved;
+      final prefs = SharedPreferencesAsync();
+      await prefs.setInt(UmkmStore.apiEndpointKey, 42);
+
+      final reopened = UmkmStore(clock: () => now);
+      await reopened.load();
+
+      expect(reopened.loadFailed, isFalse);
+      expect(reopened.monthlyTarget, 8000000);
+      expect(reopened.products, isNotEmpty);
+      expect(reopened.storageError, contains('Pengaturan koneksi database'));
+      reopened.dispose();
+    },
+  );
 
   test(
     'starting an own business clears demo records and survives restart',
@@ -193,4 +284,189 @@ void main() {
     expect(csv, contains('"Omzet","10000"'));
     expect(csv, contains('"Laba bersih","-20000"'));
   });
+
+  test(
+    'user login, registration, staff management, and session persistence work',
+    () async {
+      expect(store.isLoggedIn, isFalse);
+
+      await expectLater(
+        () => store.login(username: 'dewi', password: 'wrong'),
+        throwsFormatException,
+      );
+
+      final loggedIn = await store.login(username: 'dewi', password: '123456');
+      expect(loggedIn.name, 'Dewi Yulianti');
+      expect(store.isLoggedIn, isTrue);
+
+      final registered = await store.registerAccount(
+        name: 'Budi Santoso',
+        username: 'budi',
+        password: 'password123',
+        role: 'Kasir',
+      );
+      expect(store.currentUser?.id, registered.id);
+      expect(store.isOwner, isFalse);
+
+      await store.saved;
+      final reopened = UmkmStore(clock: () => now);
+      await reopened.load();
+      expect(reopened.isLoggedIn, isTrue);
+      expect(reopened.currentUser?.username, 'budi');
+
+      await reopened.logout();
+      expect(reopened.isLoggedIn, isFalse);
+
+      final afterLogout = UmkmStore(clock: () => now);
+      await afterLogout.load();
+      expect(afterLogout.isLoggedIn, isFalse);
+      reopened.dispose();
+      afterLogout.dispose();
+    },
+  );
+
+  test('product photo persists across saves and reloads', () async {
+    final samplePhoto = base64Encode(utf8.encode('fake-image-bytes'));
+    final original = store.productById('p1')!;
+    store.saveProduct(original.copyWith(photo: samplePhoto));
+    await store.saved;
+
+    final reopened = UmkmStore(clock: () => now);
+    await reopened.load();
+    expect(reopened.productById('p1')?.photo, samplePhoto);
+    reopened.dispose();
+  });
+
+  test(
+    'scheduled reset archives all history before clearing sales and expenses',
+    () async {
+      var currentTime = now;
+      final resetStore = UmkmStore(
+        clock: () => currentTime,
+        persistence: SharedPreferencesAsync(),
+      );
+      final originalSales = resetStore.sales.length;
+      resetStore.addExpense(
+        category: 'Operasional',
+        note: 'Sewa',
+        amount: 10000,
+        date: now,
+      );
+      resetStore.setQrisImage(base64Encode(utf8.encode('qr-image')));
+      await resetStore.configureAutoReset(1);
+      currentTime = DateTime(2026, 11, 17, 14, 30);
+
+      Uint8List? archive;
+      await resetStore.runScheduledAutoReset(() {
+        archive = buildReportWorkbookBytes(
+          resetStore,
+          BusinessPeriod.month,
+          includeAllHistory: true,
+        );
+        return archive!;
+      });
+
+      expect(archive, isNotNull);
+      expect(archive, isNotEmpty);
+      expect(resetStore.sales, isEmpty);
+      expect(resetStore.expenses, isEmpty);
+      expect(resetStore.products, isNotEmpty);
+      expect(resetStore.qrisImage, base64Encode(utf8.encode('qr-image')));
+      expect(resetStore.hasAutoResetArchive, isTrue);
+      expect(resetStore.lastAutoResetAt, currentTime);
+      expect(resetStore.nextAutoResetAt, DateTime(2026, 12, 17, 14, 30));
+      expect(originalSales, greaterThan(0));
+      await resetStore.saved;
+
+      final reopened = UmkmStore(
+        clock: () => currentTime,
+        persistence: SharedPreferencesAsync(),
+      );
+      await reopened.load();
+      expect(reopened.sales, isEmpty);
+      expect(reopened.expenses, isEmpty);
+      expect(reopened.qrisImage, base64Encode(utf8.encode('qr-image')));
+      expect(await reopened.readAutoResetArchive(), archive);
+      reopened.dispose();
+      resetStore.dispose();
+    },
+  );
+
+  test(
+    'spreadsheet workbook builds all integrated sheets with percentages',
+    () async {
+      await store.login(username: 'dewi', password: '123456');
+      store.checkout({'p1': 2}, 'QRIS');
+
+      final analytics = BusinessAnalytics.fromStore(
+        store,
+        BusinessPeriod.month,
+      );
+      expect(analytics.summary.revenue, greaterThan(0));
+      expect(analytics.summary.netMarginPercent, isNonZero);
+      expect(
+        analytics.payments.fold<double>(0, (s, p) => s + p.percent),
+        closeTo(100.0, 0.5),
+      );
+
+      final bytes = buildReportWorkbookBytes(store, BusinessPeriod.month);
+      expect(bytes, isNotEmpty);
+
+      final workbook = Excel.decodeBytes(bytes);
+      expect(
+        workbook.tables.keys,
+        containsAll([
+          'Ringkasan & Persentase',
+          'Histori Penjualan',
+          'Detail Item',
+          'Histori Pengeluaran',
+          'Produk & Persentase',
+        ]),
+      );
+      final salesSheet = workbook.tables['Histori Penjualan']!;
+      expect(salesSheet.maxRows, greaterThan(1));
+      expect(salesSheet.rows[1][10]?.value.toString(), 'Dewi Yulianti');
+    },
+  );
+
+  test(
+    'AI studio content generator respects custom instructions, tone, and options',
+    () {
+      final product = store.productById('p4')!;
+      final generated = generateStudioContent(
+        product: product,
+        type: 'Caption',
+        audience: 'Mahasiswa & anak muda',
+        tone: 'Promo Mendesak',
+        variant: 1,
+        business: 'Kafe Ayem',
+        phone: '0812-3456-7890',
+        customInstruction: 'Diskon 20% khusus hari Jumat',
+        includePrice: true,
+        includeCta: true,
+        includeHashtags: true,
+        hasPhoto: true,
+      );
+      expect(generated, contains('Kopi Susu Aren'));
+      expect(generated, contains('Diskon 20% khusus hari Jumat'));
+      expect(generated, contains('Rp18.000'));
+      expect(generated, contains('#PromoUMKM'));
+
+      final minimal = generateStudioContent(
+        product: null,
+        type: 'Story / Reels',
+        audience: 'Pelanggan umum',
+        tone: 'Santai & Kekinian',
+        variant: 0,
+        business: 'Kafe Ayem',
+        customInstruction: 'Grand opening outlet baru',
+        includePrice: false,
+        includeCta: false,
+        includeHashtags: false,
+        hasPhoto: true,
+      );
+      expect(minimal, contains('Grand opening outlet baru'));
+      expect(minimal, isNot(contains('#UMKMIndonesia')));
+    },
+  );
 }

@@ -243,7 +243,8 @@ class ProductCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
-              height: 110,
+              height: 118,
+              width: double.infinity,
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 gradient: LinearGradient(
@@ -260,7 +261,11 @@ class ProductCard extends StatelessWidget {
                 ),
                 borderRadius: BorderRadius.circular(13),
               ),
-              child: ProductArt(product: product, size: 78),
+              child: ProductArt(
+                product: product,
+                size: 78,
+                fill: product.photo != null && product.photo!.isNotEmpty,
+              ),
             ),
             const SizedBox(height: 14),
             Text(
@@ -355,12 +360,53 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     text: widget.product?.minStock.toString() ?? '5',
   );
   late String category = widget.product?.category ?? 'Makanan Ringan';
+  late String? photo = widget.product?.photo;
+  bool pickingPhoto = false;
   @override
   void dispose() {
     for (final c in [name, cost, price, stock, minimum]) {
       c.dispose();
     }
     super.dispose();
+  }
+
+  Future<void> _pickPhoto(ImageSource source) async {
+    setState(() => pickingPhoto = true);
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: source,
+        maxWidth: 640,
+        maxHeight: 640,
+        imageQuality: 75,
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      if (bytes.length > 600 * 1024) {
+        if (mounted) {
+          showSnack(
+            context,
+            'Ukuran foto terlalu besar. Pilih gambar di bawah 600 KB.',
+          );
+        }
+        return;
+      }
+      if (mounted) {
+        setState(() => photo = base64Encode(bytes));
+        showSnack(context, 'Foto produk siap disimpan');
+      }
+    } catch (_) {
+      if (mounted) {
+        showSnack(
+          context,
+          source == ImageSource.camera
+              ? 'Kamera tidak tersedia di perangkat ini. Coba pilih dari galeri.'
+              : 'Foto belum dapat dipilih. Coba ulangi lagi.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => pickingPhoto = false);
+    }
   }
 
   @override
@@ -402,6 +448,123 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const Text(
+                'Foto produk',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              Panel(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 88,
+                      height: 88,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF3F7F3),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: _line),
+                      ),
+                      child:
+                          ProductArt.decodePhoto(photo) != null
+                              ? ClipRRect(
+                                borderRadius: BorderRadius.circular(13),
+                                child: Image.memory(
+                                  ProductArt.decodePhoto(photo)!,
+                                  fit: BoxFit.cover,
+                                ),
+                              )
+                              : const Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                    color: _green,
+                                    size: 28,
+                                  ),
+                                  SizedBox(height: 4),
+                                  Text(
+                                    'Belum ada',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: _muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Tampilkan foto asli agar menu lebih menarik bagi pelanggan.',
+                            style: TextStyle(fontSize: 12, color: _muted),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              OutlinedButton.icon(
+                                key: const ValueKey('pick-photo-gallery'),
+                                onPressed:
+                                    pickingPhoto
+                                        ? null
+                                        : () => _pickPhoto(ImageSource.gallery),
+                                icon: const Icon(
+                                  Icons.photo_library_outlined,
+                                  size: 16,
+                                ),
+                                label: Text(
+                                  photo == null ? 'Pilih foto' : 'Ganti foto',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                key: const ValueKey('pick-photo-camera'),
+                                onPressed:
+                                    pickingPhoto
+                                        ? null
+                                        : () => _pickPhoto(ImageSource.camera),
+                                icon: const Icon(
+                                  Icons.photo_camera_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text(
+                                  'Kamera',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                              ),
+                              if (photo != null)
+                                TextButton.icon(
+                                  key: const ValueKey('remove-photo'),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: _red,
+                                  ),
+                                  onPressed:
+                                      pickingPhoto
+                                          ? null
+                                          : () => setState(() => photo = null),
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    size: 16,
+                                  ),
+                                  label: const Text(
+                                    'Hapus',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
               Field(
                 'Nama produk',
                 controller: name,
@@ -509,6 +672,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                       price: int.parse(price.text),
                       stock: int.parse(stock.text),
                       minStock: int.parse(minimum.text),
+                      photo: photo,
                     ),
                   );
                   Navigator.pop(context);

@@ -18,35 +18,111 @@ flutter run -d chrome --web-hostname 127.0.0.1 --web-port 51234
 
 Data versi web disimpan di browser untuk alamat dan port tersebut.
 
+## Unduh dan pasang di Android
+
+Buat APK yang dapat dipasang di perangkat Android:
+
+```sh
+flutter build apk --release
+```
+
+APK tersedia di `build/app/outputs/flutter-apk/app-release.apk`. Salin file ke
+ponsel Android, buka file tersebut, lalu izinkan pemasangan aplikasi dari sumber
+ini jika diminta. APK rilis lokal ini ditandatangani dengan debug key untuk
+pemasangan langsung; sebelum mengunggah ke Play Store, atur release signing key
+pribadi di konfigurasi Android.
+
 Aplikasi langsung membuka ruang demo Kafe Ayem. Untuk memulai data sendiri,
 buka **Usaha → Mulai usaha sendiri**, isi identitas, lalu konfirmasikan penghapusan
-data contoh. Versi ini menggunakan ruang kerja lokal tanpa akun server.
+data contoh. Penyimpanan lokal tersedia secara default; backend PHP/MySQL dapat
+disambungkan dari halaman **Usaha**.
 
 ## Fitur
 
 - Dashboard: omzet, laba, biaya, grafik 7 hari, target bulanan, dan peringatan stok.
 - Katalog: pencarian, kategori, filter stok, pengurutan, tambah/edit/hapus,
   harga modal, margin, dan pengisian stok.
-- Kasir: keranjang beberapa produk, validasi stok sebelum seluruh transaksi disimpan,
-  pencatatan Tunai/QRIS/Transfer, dan bukti penjualan yang dapat disalin.
+- Kasir: keranjang beberapa produk, validasi stok sebelum transaksi disimpan,
+  pencatatan manual Tunai/QRIS, pembayaran BNI Virtual Account melalui Midtrans,
+  riwayat status pembayaran online, dan bukti penjualan yang dapat disalin.
 - Pengeluaran dengan kategori dan tanggal; riwayat dapat dicari dan difilter.
 - Analisis per hari, 7 hari, atau bulan berjalan; produk terlaris, komposisi pembayaran,
   rincian laba, dan laporan yang dapat disalin sebagai ringkasan atau CSV.
 - Studio promosi berbasis template offline dengan variasi draf dan salin ke clipboard.
 - Profil usaha, pusat perhatian yang mengikuti stok aktual, dan panduan penggunaan.
 
+## Penyimpanan lokal dan PHP/MySQL
+
+Secara default, data disimpan sebagai snapshot JSON di perangkat melalui
+`SharedPreferencesAsync`. Untuk menyimpan dan menyinkronkan seluruh data usaha
+ke MySQL melalui PHP:
+
+1. Salin folder `server` ke document root XAMPP, misalnya
+   `C:\xampp\htdocs\umkm_api`.
+2. Buat database dan tabel dengan menjalankan `server/schema.sql` di
+   phpMyAdmin.
+   Endpoint memerlukan PHP 8.1+ dengan ekstensi PDO MySQL dan cURL aktif.
+3. Salin `server/config.example.php` menjadi `server/config.php`. Atur kredensial
+   MySQL, ganti `api_token` dengan token acak yang panjang, dan isi
+   `midtrans_server_key` dari dashboard Midtrans. Mulai dengan server key sandbox.
+   Aktifkan metode BNI Virtual Account pada akun Midtrans Anda; server hanya
+   menawarkan BNI VA dan mencatat hasil notifikasi pembayaran di tabel
+   `payment_transactions`.
+4. Di dashboard Midtrans, atur Payment Notification URL ke
+   `https://alamat-server/umkm_api/payment.php?notification=1`. Webhook harus dapat
+   diakses Midtrans melalui HTTPS pada server produksi.
+5. Jalankan aplikasi, buka **Usaha → Penyimpanan database → PHP & MySQL**, lalu
+   masukkan URL `api.php` dan token yang sama.
+   - Android Emulator: `http://10.0.2.2/umkm_api/api.php`
+   - Flutter Web di komputer XAMPP: `http://127.0.0.1/umkm_api/api.php`
+   - Perangkat Android fisik: gunakan alamat IP komputer di jaringan lokal,
+     misalnya `http://192.168.1.10/umkm_api/api.php`.
+
+Ketika database masih kosong, snapshot lokal pertama dikirim ke server.
+Jika database sudah berisi snapshot, data server dimuat ke perangkat dan
+menggantikan data lokalnya. Perubahan berikutnya disimpan ke perangkat dan
+server. Jika server tidak tersedia, aplikasi tetap memakai data lokal dan
+menampilkan kegagalan sinkronisasi; gunakan **Coba lagi** setelah koneksi
+pulih. Pembayaran online baru aktif setelah server, tabel pembayaran, callback
+Midtrans, dan kredensial merchant disiapkan. Kunci server Midtrans hanya disimpan
+di `server/config.php`, tidak pernah di aplikasi. Penjualan online dan stok baru
+disimpan saat webhook settlement yang signature-nya valid diterima; riwayat online
+memuat hingga 100 transaksi terbaru.
+
+Pembayaran tunai dan QRIS usaha dicatat manual. Unggah gambar QRIS dari
+**Usaha → Kode QRIS usaha**; gambar akan ditampilkan di checkout dan kasir
+mengonfirmasi transaksi setelah pelanggan membayar. QRIS manual tidak diverifikasi
+otomatis. Transfer BNI melalui Virtual Account memerlukan koneksi database PHP,
+server key Midtrans, dan URL notifikasi Midtrans yang dapat diakses melalui HTTPS.
+Midtrans menangani koneksi pembayaran ke BNI; aplikasi ini tidak terhubung langsung
+ke API bank dan tidak memerlukan kredensial perbankan. Transfer manual tidak tersedia.
+
+Reset histori dapat diatur di **Usaha → Reset dan arsip otomatis** (bulanan,
+3/6/12 bulanan, atau nonaktif). Sebelum reset, semua histori penjualan dan
+pengeluaran diekspor ke arsip Excel lokal yang dapat diunduh dari bagian yang
+sama. Reset berjalan saat aplikasi dibuka atau kembali aktif setelah tanggal
+jadwal; akun, profil, katalog produk, dan stok tetap dipertahankan.
+
+API menggunakan satu snapshot untuk satu ruang usaha. Semua perangkat yang
+menggunakan URL dan token sama berbagi data tersebut; ini belum mendukung
+multi-akun atau penggabungan perubahan serentak. Token API adalah kunci bersama,
+bukan autentikasi pengguna. Konfigurasi HTTP dan cleartext ditujukan untuk
+pengembangan XAMPP di jaringan lokal saja. Jangan membuka API ke internet tanpa
+HTTPS dan autentikasi per pengguna.
+
+`server/config.php` tidak masuk Git. Jangan menaruh token produksi di repositori.
+
 ## Data dan batas penggunaan
 
-Data disimpan sebagai snapshot JSON melalui `SharedPreferencesAsync` di perangkat.
-Penulisan diantrekan agar snapshot lama tidak menimpa perubahan baru. Kegagalan
-menyimpan ditampilkan di aplikasi; kegagalan membaca menghentikan pembukaan ruang
-kerja agar data sebelumnya tidak tertimpa.
+Penulisan lokal diantrekan agar snapshot lama tidak menimpa perubahan baru.
+Kegagalan menyimpan dan sinkronisasi ditampilkan di aplikasi; kegagalan membaca
+data lokal menghentikan pembukaan ruang kerja agar data sebelumnya tidak tertimpa.
 
-Penyimpanan ini ditujukan untuk prototipe/pencatatan lokal ringan, belum menjadi
-database transaksi produksi. Tidak ada sinkronisasi cloud, pemrosesan pembayaran,
-login online, atau layanan AI eksternal. CSV adalah salinan laporan, bukan cadangan
-yang dapat dipulihkan otomatis. Pemakaian produksi memerlukan database transaksi,
-backup/restore, serta autentikasi dan sinkronisasi sesuai kebutuhan.
+Penyimpanan ini ditujukan untuk prototipe/pencatatan ringan, belum menjadi
+database transaksi produksi atau login online. Tunai/QRIS/Transfer manual tetap
+merupakan pencatatan, bukan verifikasi pembayaran. CSV adalah salinan laporan, bukan cadangan yang dapat
+dipulihkan otomatis. Pemakaian produksi memerlukan autentikasi per pengguna,
+backup/restore, dan strategi sinkronisasi sesuai kebutuhan.
 
 Laba = **omzet − modal produk terjual − pengeluaran**. Pengisian stok hanya menambah
 persediaan. Hindari mencatat biaya modal yang sama sebagai pengeluaran lagi.
@@ -55,6 +131,9 @@ persediaan. Hindari mencatat biaya modal yang sama sebagai pengeluaran lagi.
 
 - `lib/main.dart`: tema, aplikasi, dan navigasi adaptif.
 - `lib/data/store.dart`: model, perhitungan periode, transaksi, dan penyimpanan.
+- `lib/data/php_database.dart`: klien HTTP untuk API PHP.
+- `lib/data/midtrans_payments.dart`: klien pembayaran online dan riwayat Midtrans.
+- `server/`: endpoint PHP, webhook Midtrans, dan skema MySQL.
 - `lib/ui/`: komponen visual dan halaman aplikasi.
 - `test/`: pengujian persediaan, keuangan, penyimpanan, dan alur antarmuka.
 

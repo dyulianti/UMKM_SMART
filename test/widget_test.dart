@@ -1,3 +1,4 @@
+import 'test_data.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,8 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
     store = UmkmStore(clock: () => now);
+    seedTestData(store);
+    store.currentUserId = store.users.first.id;
   });
   tearDown(() => store.dispose());
 
@@ -36,7 +39,7 @@ void main() {
     (tester) async {
       await openApp(tester);
       expect(find.text('Selamat pagi, Dewi.'), findsOneWidget);
-      expect(find.text('Ruang demo'), findsOneWidget);
+      expect(find.text('Ruang demo'), findsNothing);
       for (final label in [
         'Produk',
         'Transaksi',
@@ -104,6 +107,84 @@ void main() {
     expect(store.sales.first.items.length, 2);
     expect(store.sales.first.payment, 'QRIS');
     expect(store.productById('p1')!.stock, stock - 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('online payment requires a connected PHP backend', (
+    tester,
+  ) async {
+    await openApp(tester);
+    final originalSales = store.sales.length;
+    await tester.ensureVisible(find.text('Penjualan').first);
+    await tester.tap(find.text('Penjualan').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('add-p1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tinjau pesanan'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Transfer BNI'));
+    await tester.ensureVisible(find.byKey(const ValueKey('confirm-sale')));
+    await tester.tap(find.byKey(const ValueKey('confirm-sale')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Database PHP belum tersambung'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('connect-payment-database')),
+      findsOneWidget,
+    );
+    expect(store.sales.length, originalSales);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('QRIS checkout displays upload option and removes transfer', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme(),
+        home: CheckoutScreen(store: store, cart: const {'p1': 1}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Transfer'), findsNothing);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'QRIS'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('upload-checkout-qris')), findsOneWidget);
+    expect(
+      find.text('Unggah kode QRIS usaha untuk ditampilkan di sini.'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('promotion studio exposes editable caption and photo sharing', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(theme: appTheme(), home: MarketingScreen(store: store)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Brownies Cokelat').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Buat ide konten'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('promo-caption')), findsOneWidget);
+    expect(find.byKey(const ValueKey('promo-add-photo')), findsOneWidget);
+    expect(find.byKey(const ValueKey('promo-share-instagram')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -200,6 +281,151 @@ void main() {
     expect(find.text('Produk pertamamu menanti.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('login gate requires sign-in, supports registration and logout', (
+    tester,
+  ) async {
+    final authStore = UmkmStore(clock: () => now);
+    addTearDown(authStore.dispose);
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(UmkmSmartAssistant(store: authStore));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Selamat datang kembali'), findsOneWidget);
+    expect(find.byKey(const ValueKey('demo-login')), findsNothing);
+
+    await tester.tap(find.text('Daftar Akun'));
+    await tester.pumpAndSettle();
+    final regFields = find.byType(TextFormField);
+    await tester.enterText(regFields.at(0), 'Sinta');
+    await tester.enterText(regFields.at(1), 'sinta');
+    await tester.enterText(regFields.at(2), 'rahasia123');
+    await tester.enterText(regFields.at(3), 'rahasia123');
+    await tester.enterText(regFields.at(4), 'Usaha Sinta');
+    await tester.ensureVisible(find.byKey(const ValueKey('register-submit')));
+    await tester.tap(find.byKey(const ValueKey('register-submit')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Selamat pagi, Sinta.'), findsOneWidget);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Usaha'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-logout')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Keluar'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Selamat datang kembali'), findsOneWidget);
+    expect(find.byKey(const ValueKey('demo-login')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'product form shows photo upload controls when adding or revising',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: ProductFormScreen(
+            store: store,
+            product: store.productById('p1'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Edit produk'), findsOneWidget);
+      expect(find.text('Foto produk'), findsOneWidget);
+      expect(find.byKey(const ValueKey('pick-photo-gallery')), findsOneWidget);
+      expect(find.byKey(const ValueKey('pick-photo-camera')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'report screen displays percentages and spreadsheet download actions',
+    (tester) async {
+      await openApp(tester, size: const Size(420, 960));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Analisis'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Laporan & Spreadsheet'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('download-xlsx')), findsOneWidget);
+      expect(find.byKey(const ValueKey('share-xlsx')), findsOneWidget);
+      expect(find.byKey(const ValueKey('download-csv')), findsOneWidget);
+      expect(find.text('Persentase metode pembayaran'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'AI studio supports adding photo, custom prompt generation, and Instagram share',
+    (tester) async {
+      // Valid 1x1 PNG bytes so Image.memory decodes cleanly in widget tests.
+      final pngBase64 =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0ioAAAAASUVORK5CYII=';
+      store.saveProduct(store.productById('p1')!.copyWith(photo: pngBase64));
+
+      tester.view.physicalSize = const Size(420, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(theme: appTheme(), home: MarketingScreen(store: store)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('promo-add-photo')), findsOneWidget);
+      expect(find.byKey(const ValueKey('promo-camera-photo')), findsOneWidget);
+      expect(find.byKey(const ValueKey('promo-custom-prompt')), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('promo-custom-prompt')),
+        'Beli 2 gratis 1 khusus weekend',
+      );
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const ValueKey('promo-generate')));
+      await tester.tap(find.byKey(const ValueKey('promo-generate')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('promo-caption')), findsOneWidget);
+      expect(
+        find.textContaining('Beli 2 gratis 1 khusus weekend'),
+        findsWidgets,
+      );
+      expect(
+        find.byKey(const ValueKey('promo-share-instagram')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('promo-open-instagram')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   if (const bool.fromEnvironment('PREVIEW')) {
     testWidgets('render review previews', (tester) async {

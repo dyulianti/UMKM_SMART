@@ -434,9 +434,44 @@ class EmptyView extends StatelessWidget {
 class ProductArt extends StatelessWidget {
   final Product product;
   final double size;
-  const ProductArt({super.key, required this.product, this.size = 52});
+  final bool fill;
+  const ProductArt({
+    super.key,
+    required this.product,
+    this.size = 52,
+    this.fill = false,
+  });
+
+  static Uint8List? decodePhoto(String? photo) {
+    if (photo == null || photo.isEmpty) return null;
+    try {
+      final clean =
+          photo.contains(',') ? photo.split(',').last : photo;
+      return base64Decode(clean);
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final photoBytes = decodePhoto(product.photo);
+    if (photoBytes != null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(fill ? 13 : size * .25),
+        child: Image.memory(
+          photoBytes,
+          width: fill ? double.infinity : size,
+          height: fill ? double.infinity : size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => _fallbackArt(),
+        ),
+      );
+    }
+    return _fallbackArt();
+  }
+
+  Widget _fallbackArt() {
     final name = product.name.toLowerCase();
     final (icon, tint, background) =
         name.contains('kopi')

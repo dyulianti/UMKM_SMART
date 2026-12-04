@@ -1,7 +1,55 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'midtrans_payments.dart';
+import 'php_database.dart';
+export 'midtrans_payments.dart';
+
+class UserAccount {
+  final String id, name, username, role, passwordHash;
+  final DateTime createdAt;
+
+  const UserAccount({
+    required this.id,
+    required this.name,
+    required this.username,
+    required this.role,
+    required this.passwordHash,
+    required this.createdAt,
+  });
+
+  static String hashPassword(String salt, String password) {
+    final digest = sha256.convert(utf8.encode('ruang_usaha:$salt:$password'));
+    return '$salt:$digest';
+  }
+
+  bool verifyPassword(String password) {
+    final parts = passwordHash.split(':');
+    if (parts.length != 2) return false;
+    return hashPassword(parts[0], password) == passwordHash;
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'username': username,
+    'role': role,
+    'passwordHash': passwordHash,
+    'createdAt': createdAt.toIso8601String(),
+  };
+
+  factory UserAccount.fromJson(Map<String, dynamic> j) => UserAccount(
+    id: j['id'] as String,
+    name: j['name'] as String,
+    username: j['username'] as String,
+    role: (j['role'] as String?) ?? 'Pemilik',
+    passwordHash: j['passwordHash'] as String,
+    createdAt:
+        DateTime.tryParse((j['createdAt'] as String?) ?? '') ?? DateTime.now(),
+  );
+}
 
 class BusinessProfile {
   final String businessName, ownerName, category, address, phone;
@@ -31,6 +79,7 @@ class BusinessProfile {
 class Product {
   final String id, name, category;
   final int cost, price, stock, minStock;
+  final String? photo;
   const Product({
     required this.id,
     required this.name,
@@ -39,6 +88,7 @@ class Product {
     required this.price,
     required this.stock,
     required this.minStock,
+    this.photo,
   });
   Product copyWith({
     String? name,
@@ -47,6 +97,8 @@ class Product {
     int? price,
     int? stock,
     int? minStock,
+    String? photo,
+    bool clearPhoto = false,
   }) => Product(
     id: id,
     name: name ?? this.name,
@@ -55,6 +107,7 @@ class Product {
     price: price ?? this.price,
     stock: stock ?? this.stock,
     minStock: minStock ?? this.minStock,
+    photo: clearPhoto ? null : (photo ?? this.photo),
   );
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -64,6 +117,7 @@ class Product {
     'price': price,
     'stock': stock,
     'minStock': minStock,
+    if (photo != null && photo!.isNotEmpty) 'photo': photo,
   };
   factory Product.fromJson(Map<String, dynamic> j) => Product(
     id: j['id'],
@@ -73,6 +127,7 @@ class Product {
     price: j['price'],
     stock: j['stock'],
     minStock: j['minStock'],
+    photo: j['photo'] as String?,
   );
 }
 
@@ -107,15 +162,18 @@ class Sale {
   final String id, payment;
   final DateTime date;
   final List<SaleItem> items;
+  final String? recordedBy;
   Sale({
     required this.id,
     required this.payment,
     required this.date,
     required List<SaleItem> items,
+    this.recordedBy,
   }) : items = List.unmodifiable(items);
   int get total => items.fold(0, (sum, item) => sum + item.total);
   int get costTotal =>
       items.fold(0, (sum, item) => sum + item.cost * item.quantity);
+  int get profit => total - costTotal;
   int get quantity => items.fold(0, (sum, item) => sum + item.quantity);
   String get productName => items.map((e) => e.name).join(', ');
   Map<String, dynamic> toJson() => {
@@ -123,12 +181,14 @@ class Sale {
     'payment': payment,
     'date': date.toIso8601String(),
     'items': items.map((e) => e.toJson()).toList(),
+    if (recordedBy != null && recordedBy!.isNotEmpty) 'recordedBy': recordedBy,
   };
   factory Sale.fromJson(Map<String, dynamic> j) => Sale(
     id: j['id'],
     payment: j['payment'],
     date: DateTime.parse(j['date']),
     items: (j['items'] as List).map((e) => SaleItem.fromJson(e)).toList(),
+    recordedBy: j['recordedBy'] as String?,
   );
 }
 
@@ -183,27 +243,70 @@ class BusinessSummary {
   int get revenue => sales.fold(0, (s, e) => s + e.total);
   int get costs => sales.fold(0, (s, e) => s + e.costTotal);
   int get spending => expenses.fold(0, (s, e) => s + e.amount);
+  int get grossProfit => revenue - costs;
   int get profit => revenue - costs - spending;
   int get units => sales.fold(0, (s, e) => s + e.quantity);
+
+  double get costRatioPercent => revenue == 0 ? 0 : (costs / revenue) * 100;
+  double get grossMarginPercent =>
+      revenue == 0 ? 0 : (grossProfit / revenue) * 100;
+  double get expenseRatioPercent =>
+      revenue == 0 ? 0 : (spending / revenue) * 100;
+  double get netMarginPercent => revenue == 0 ? 0 : (profit / revenue) * 100;
+}
+
+DateTime _addMonths(DateTime date, int months) {
+  final monthIndex = date.month - 1 + months;
+  final year = date.year + monthIndex ~/ 12;
+  final month = monthIndex % 12 + 1;
+  final lastDay = DateTime(year, month + 1, 0).day;
+  return DateTime(
+    year,
+    month,
+    date.day.clamp(1, lastDay).toInt(),
+    date.hour,
+    date.minute,
+    date.second,
+    date.millisecond,
+    date.microsecond,
+  );
 }
 
 class UmkmStore extends ChangeNotifier {
   static const storageKey = 'ruang_usaha_v1';
+  static const sessionUserKey = 'ruang_usaha_session_user_v1';
+  static const apiEndpointKey = 'ruang_usaha_api_endpoint_v1';
+  static const apiTokenKey = 'ruang_usaha_api_token_v1';
+  static const autoResetArchiveKey = 'ruang_usaha_auto_reset_archive_v1';
   final SharedPreferencesAsync? persistence;
   final DateTime Function() clock;
-  bool isDemo = true;
+  final PhpDatabase _database;
+  final bool _ownsDatabase;
+  final MidtransPayments _payments;
+  final bool _ownsPayments;
+  String apiEndpoint = '';
+  String _apiToken = '';
+  bool isDemo = false;
   int monthlyTarget = 5000000;
+  int autoResetMonths = 0;
+  DateTime? nextAutoResetAt;
+  DateTime? lastAutoResetAt;
+  String? qrisImage;
+  bool hasAutoResetArchive = false;
   String? storageError;
   bool loadFailed = false;
   Future<void> _pending = Future.value();
   bool _disposed = false;
+  bool _autoResetRunning = false;
+  String? currentUserId;
   BusinessProfile profile = const BusinessProfile(
-    businessName: 'Kafe Ayem',
-    ownerName: 'Dewi Yulianti',
+    businessName: 'Usaha Saya',
+    ownerName: '',
     category: 'Makanan & minuman',
-    address: 'Jl. Melati No. 12, Bandung',
-    phone: '0812-3456-7890',
+    address: '',
+    phone: '',
   );
+  final List<UserAccount> users = [];
   final List<Product> products = [];
   final List<Sale> sales = [];
   final List<Expense> expenses = [];
@@ -211,156 +314,392 @@ class UmkmStore extends ChangeNotifier {
   UmkmStore({
     this.persistence,
     DateTime Function()? clock,
-    bool seedDemo = true,
-  }) : clock = clock ?? DateTime.now {
-    if (seedDemo) _seed();
+    PhpDatabase? database,
+    MidtransPayments? payments,
+  }) : clock = clock ?? DateTime.now,
+       _database = database ?? PhpDatabase(),
+       _ownsDatabase = database == null,
+       _payments = payments ?? MidtransPayments(),
+       _ownsPayments = payments == null;
+
+  UserAccount? get currentUser {
+    final id = currentUserId;
+    if (id == null) return null;
+    for (final user in users) {
+      if (user.id == id) return user;
+    }
+    return null;
   }
 
-  void _seed() {
-    products.addAll(const [
-      Product(
-        id: 'p1',
-        name: 'Brownies Cokelat',
-        category: 'Makanan Ringan',
-        cost: 15000,
-        price: 25000,
-        stock: 24,
-        minStock: 5,
-      ),
-      Product(
-        id: 'p2',
-        name: 'Cookies Butter',
-        category: 'Makanan Ringan',
-        cost: 9000,
-        price: 15000,
-        stock: 4,
-        minStock: 5,
-      ),
-      Product(
-        id: 'p3',
-        name: 'Donat Gula',
-        category: 'Makanan',
-        cost: 5000,
-        price: 10000,
-        stock: 18,
-        minStock: 5,
-      ),
-      Product(
-        id: 'p4',
-        name: 'Kopi Susu Aren',
-        category: 'Minuman',
-        cost: 8000,
-        price: 18000,
-        stock: 32,
-        minStock: 8,
-      ),
-      Product(
-        id: 'p5',
-        name: 'Matcha Latte',
-        category: 'Minuman',
-        cost: 11000,
-        price: 23000,
-        stock: 3,
-        minStock: 5,
-      ),
-      Product(
-        id: 'p6',
-        name: 'Croissant Butter',
-        category: 'Makanan',
-        cost: 12000,
-        price: 22000,
-        stock: 12,
-        minStock: 4,
-      ),
-    ]);
-    final now = clock();
-    for (var day = 0; day < 14; day++) {
-      for (var n = 0; n < (day == 0 ? 5 : 2 + day % 3); n++) {
-        final p = products[(day + n) % products.length];
-        sales.add(
-          Sale(
-            id: 'AY-${1048 - day * 5 - n}',
-            payment: ['QRIS', 'Tunai', 'Transfer'][n % 3],
-            date: DateTime(
-              now.year,
-              now.month,
-              now.day - day,
-              day == 0 ? now.hour : 10 + n,
-              day == 0 ? (now.minute - n * 5).clamp(0, 59) : 15,
-            ),
-            items: [
-              SaleItem(
-                productId: p.id,
-                name: p.name,
-                quantity: 2 + (day + n) % 4,
-                price: p.price,
-                cost: p.cost,
-              ),
-            ],
-          ),
-        );
-      }
-    }
-    expenses.addAll([
-      Expense(
-        id: 'e1',
-        category: 'Operasional',
-        note: 'Kemasan takeaway',
-        amount: 25000,
-        date: now,
-      ),
-      Expense(
-        id: 'e2',
-        category: 'Operasional',
-        note: 'Listrik dan air',
-        amount: 65000,
-        date: now.subtract(const Duration(days: 2)),
-      ),
-      Expense(
-        id: 'e3',
-        category: 'Transportasi',
-        note: 'Pengiriman pesanan',
-        amount: 20000,
-        date: now.subtract(const Duration(days: 4)),
-      ),
-    ]);
-  }
+  bool get isLoggedIn => currentUser != null;
+  bool get isOwner => currentUser?.role == 'Pemilik';
 
   Future<void> load() async {
+    final prefs = persistence ?? SharedPreferencesAsync();
     try {
-      final raw = await (persistence ?? SharedPreferencesAsync()).getString(
-        storageKey,
-      );
-      if (raw != null) {
-        final j = jsonDecode(raw) as Map<String, dynamic>;
-        final savedProfile = BusinessProfile.fromJson(j['profile']);
-        final savedProducts =
-            (j['products'] as List).map((e) => Product.fromJson(e)).toList();
-        final savedSales =
-            (j['sales'] as List).map((e) => Sale.fromJson(e)).toList();
-        final savedExpenses =
-            (j['expenses'] as List).map((e) => Expense.fromJson(e)).toList();
-        final savedTarget = j['monthlyTarget'] as int;
-        final savedDemo = j['isDemo'] as bool;
-        profile = savedProfile;
-        products
-          ..clear()
-          ..addAll(savedProducts);
-        sales
-          ..clear()
-          ..addAll(savedSales);
-        expenses
-          ..clear()
-          ..addAll(savedExpenses);
-        monthlyTarget = savedTarget;
-        isDemo = savedDemo;
-      }
-      storageError = null;
-      loadFailed = false;
-    } catch (_) {
+      final localSnapshot = await prefs.getString(storageKey);
+      if (localSnapshot != null) _restoreSnapshot(localSnapshot);
+    } catch (error, stackTrace) {
+      debugPrint('Failed to read local business data: $error\n$stackTrace');
       loadFailed = true;
       storageError =
-          'Data lokal belum dapat dibaca. Coba buka ulang aplikasi sebelum mengubah data.';
+          'Data lokal belum dapat dibaca. Data tidak diubah. Rincian: $error';
+      return;
+    }
+
+    loadFailed = false;
+    final loadWarnings = <String>[];
+    try {
+      apiEndpoint = await prefs.getString(apiEndpointKey) ?? '';
+      _apiToken = await prefs.getString(apiTokenKey) ?? '';
+    } catch (error, stackTrace) {
+      debugPrint('Failed to read local database settings: $error\n$stackTrace');
+      apiEndpoint = '';
+      _apiToken = '';
+      loadWarnings.add(
+        'Pengaturan koneksi database tidak dapat dibaca: $error',
+      );
+    }
+
+    try {
+      final savedSessionUser = await prefs.getString(sessionUserKey);
+      currentUserId =
+          savedSessionUser != null && users.any((u) => u.id == savedSessionUser)
+              ? savedSessionUser
+              : null;
+    } catch (error, stackTrace) {
+      debugPrint('Failed to read local session: $error\n$stackTrace');
+      currentUserId = null;
+      loadWarnings.add('Sesi login tidak dapat dibaca: $error');
+    }
+
+    try {
+      hasAutoResetArchive = await prefs.getString(autoResetArchiveKey) != null;
+    } catch (error, stackTrace) {
+      debugPrint('Failed to read local archive status: $error\n$stackTrace');
+      hasAutoResetArchive = false;
+      loadWarnings.add('Status arsip lokal tidak dapat dibaca: $error');
+    }
+    storageError = loadWarnings.isEmpty ? null : loadWarnings.join(' ');
+
+    if (apiEndpoint.isNotEmpty) {
+      try {
+        final remote = await _database.readSnapshot(
+          endpoint: apiEndpoint,
+          token: _apiToken,
+        );
+        if (remote != null) {
+          _applySnapshot(remote);
+          if (currentUserId != null &&
+              !users.any((u) => u.id == currentUserId)) {
+            currentUserId = null;
+          }
+          await _persistSnapshot(jsonEncode(_snapshot()));
+        } else {
+          await _database.writeSnapshot(
+            endpoint: apiEndpoint,
+            token: _apiToken,
+            snapshot: _snapshot(),
+          );
+        }
+      } catch (error) {
+        final remoteError =
+            'Database PHP belum dapat dihubungi. Data lokal tetap digunakan. $error';
+        storageError = [
+          if (storageError != null) storageError!,
+          remoteError,
+        ].join(' ');
+      }
+    }
+  }
+
+  Future<void> _persistSession(String? userId) async {
+    final prefs = persistence ?? SharedPreferencesAsync();
+    if (userId == null) {
+      await prefs.remove(sessionUserKey);
+    } else {
+      await prefs.setString(sessionUserKey, userId);
+    }
+  }
+
+  Future<UserAccount> login({
+    required String username,
+    required String password,
+  }) async {
+    final normalized = username.trim().toLowerCase();
+    if (normalized.isEmpty || password.isEmpty) {
+      throw const FormatException('Username dan kata sandi wajib diisi.');
+    }
+    for (final user in users) {
+      if (user.username.toLowerCase() == normalized &&
+          user.verifyPassword(password)) {
+        currentUserId = user.id;
+        await _persistSession(user.id);
+        notifyListeners();
+        return user;
+      }
+    }
+    throw const FormatException('Username atau kata sandi tidak sesuai.');
+  }
+
+  Future<UserAccount> registerAccount({
+    required String name,
+    required String username,
+    required String password,
+    String role = 'Pemilik',
+    BusinessProfile? initialProfile,
+  }) async {
+    final cleanName = name.trim();
+    final cleanUsername = username.trim().toLowerCase();
+    if (cleanName.isEmpty) {
+      throw const FormatException('Nama lengkap wajib diisi.');
+    }
+    if (cleanUsername.length < 3 || cleanUsername.contains(' ')) {
+      throw const FormatException(
+        'Username minimal 3 karakter dan tanpa spasi.',
+      );
+    }
+    if (password.length < 6) {
+      throw const FormatException('Kata sandi minimal 6 karakter.');
+    }
+    if (users.any((u) => u.username.toLowerCase() == cleanUsername)) {
+      throw const FormatException('Username sudah terdaftar.');
+    }
+
+    final salt = '${clock().microsecondsSinceEpoch}-${users.length}';
+    final user = UserAccount(
+      id: newId('USR'),
+      name: cleanName,
+      username: cleanUsername,
+      role: role,
+      passwordHash: UserAccount.hashPassword(salt, password),
+      createdAt: clock(),
+    );
+    if (initialProfile != null && users.isEmpty) {
+      profile = initialProfile;
+      products.clear();
+      sales.clear();
+      expenses.clear();
+      isDemo = false;
+    }
+    users.add(user);
+    currentUserId = user.id;
+    await _persistSession(user.id);
+    _changed();
+    return user;
+  }
+
+  void addStaffUser({
+    required String name,
+    required String username,
+    required String password,
+    String role = 'Kasir',
+  }) {
+    final cleanName = name.trim();
+    final cleanUsername = username.trim().toLowerCase();
+    if (cleanName.isEmpty) {
+      throw const FormatException('Nama pengguna wajib diisi.');
+    }
+    if (cleanUsername.length < 3 || cleanUsername.contains(' ')) {
+      throw const FormatException(
+        'Username minimal 3 karakter dan tanpa spasi.',
+      );
+    }
+    if (password.length < 6) {
+      throw const FormatException('Kata sandi minimal 6 karakter.');
+    }
+    if (users.any((u) => u.username.toLowerCase() == cleanUsername)) {
+      throw const FormatException('Username sudah digunakan.');
+    }
+    final salt = '${clock().microsecondsSinceEpoch}-${users.length}';
+    users.add(
+      UserAccount(
+        id: newId('USR'),
+        name: cleanName,
+        username: cleanUsername,
+        role: role,
+        passwordHash: UserAccount.hashPassword(salt, password),
+        createdAt: clock(),
+      ),
+    );
+    _changed();
+  }
+
+  bool deleteUser(String userId) {
+    if (userId == currentUserId) return false;
+    final target = users.where((u) => u.id == userId).firstOrNull;
+    if (target == null) return false;
+    final ownerCount = users.where((u) => u.role == 'Pemilik').length;
+    if (target.role == 'Pemilik' && ownerCount <= 1) return false;
+    users.removeWhere((u) => u.id == userId);
+    _changed();
+    return true;
+  }
+
+  Future<void> logout() async {
+    currentUserId = null;
+    await _persistSession(null);
+    notifyListeners();
+  }
+
+  Future<void> configureRemote({
+    required String endpoint,
+    required String token,
+  }) async {
+    final uri = Uri.tryParse(endpoint.trim());
+    if (uri == null ||
+        !uri.hasScheme ||
+        !['http', 'https'].contains(uri.scheme) ||
+        uri.host.isEmpty) {
+      throw const FormatException(
+        'Alamat API harus berupa URL HTTP atau HTTPS.',
+      );
+    }
+    await _pending;
+    apiEndpoint = endpoint.trim();
+    if (token.trim().isNotEmpty) _apiToken = token.trim();
+    final prefs = persistence ?? SharedPreferencesAsync();
+    await prefs.setString(apiEndpointKey, apiEndpoint);
+    await prefs.setString(apiTokenKey, _apiToken);
+    try {
+      final remote = await _database.readSnapshot(
+        endpoint: apiEndpoint,
+        token: _apiToken,
+      );
+      if (remote == null) {
+        await _database.writeSnapshot(
+          endpoint: apiEndpoint,
+          token: _apiToken,
+          snapshot: _snapshot(),
+        );
+      } else {
+        _applySnapshot(remote);
+        if (currentUserId != null && !users.any((u) => u.id == currentUserId)) {
+          currentUserId = null;
+          await _persistSession(null);
+        }
+        await _persistSnapshot(jsonEncode(_snapshot()));
+      }
+      storageError = null;
+      notifyListeners();
+    } catch (error) {
+      storageError = 'Gagal menyambungkan database PHP: $error';
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> disconnectRemote() async {
+    apiEndpoint = '';
+    _apiToken = '';
+    final prefs = persistence ?? SharedPreferencesAsync();
+    await prefs.remove(apiEndpointKey);
+    await prefs.remove(apiTokenKey);
+    storageError = null;
+    notifyListeners();
+  }
+
+  void _requireRemoteEndpoint() {
+    if (apiEndpoint.trim().isEmpty) {
+      throw const FormatException(
+        'Sambungkan database PHP terlebih dahulu di tab Usaha.',
+      );
+    }
+  }
+
+  Future<MidtransOrder> createPayment({
+    required List<Map<String, dynamic>> items,
+  }) {
+    _requireRemoteEndpoint();
+    return _payments.create(
+      endpoint: apiEndpoint,
+      token: _apiToken,
+      items: items,
+    );
+  }
+
+  Future<PaymentRecord> paymentStatus(String orderId) {
+    _requireRemoteEndpoint();
+    return _payments.status(
+      endpoint: apiEndpoint,
+      token: _apiToken,
+      orderId: orderId,
+    );
+  }
+
+  Future<List<PaymentRecord>> paymentHistory() {
+    _requireRemoteEndpoint();
+    return _payments.history(endpoint: apiEndpoint, token: _apiToken);
+  }
+
+  Future<void> refreshRemoteSnapshot() async {
+    _requireRemoteEndpoint();
+    final remote = await _database.readSnapshot(
+      endpoint: apiEndpoint,
+      token: _apiToken,
+    );
+    if (remote == null) {
+      throw StateError('Data usaha belum tersedia di database PHP.');
+    }
+    _applySnapshot(remote);
+    await _persistSnapshot(jsonEncode(_snapshot()));
+    storageError = null;
+    notifyListeners();
+  }
+
+  bool get isAutoResetDue =>
+      autoResetMonths > 0 &&
+      nextAutoResetAt != null &&
+      !clock().isBefore(nextAutoResetAt!);
+
+  Future<void> configureAutoReset(int months) async {
+    if (![0, 1, 3, 6, 12].contains(months)) {
+      throw ArgumentError.value(months, 'months', 'Unsupported reset interval');
+    }
+    autoResetMonths = months;
+    nextAutoResetAt = months == 0 ? null : _addMonths(clock(), months);
+    _changed();
+    await saved;
+  }
+
+  Future<Uint8List?> readAutoResetArchive() async {
+    final encoded = await (persistence ?? SharedPreferencesAsync()).getString(
+      autoResetArchiveKey,
+    );
+    if (encoded == null) return null;
+    return Uint8List.fromList(base64Decode(encoded));
+  }
+
+  Future<void> runScheduledAutoReset(Uint8List Function() buildArchive) async {
+    if (!isAutoResetDue || _autoResetRunning) return;
+    _autoResetRunning = true;
+    try {
+      final archive = buildArchive();
+      if (archive.isEmpty) {
+        throw StateError('Spreadsheet arsip kosong.');
+      }
+      await (persistence ?? SharedPreferencesAsync()).setString(
+        autoResetArchiveKey,
+        base64Encode(archive),
+      );
+      hasAutoResetArchive = true;
+      lastAutoResetAt = clock();
+      nextAutoResetAt = _addMonths(clock(), autoResetMonths);
+      sales.clear();
+      expenses.clear();
+      _changed();
+      await saved;
+      if (storageError != null) {
+        storageError =
+            'Arsip spreadsheet tersimpan, tetapi reset belum tersimpan sepenuhnya. '
+            '$storageError';
+      }
+    } catch (error) {
+      storageError =
+          'Reset otomatis dibatalkan agar data tidak hilang. Arsip gagal disimpan: $error';
+    } finally {
+      _autoResetRunning = false;
+      notifyListeners();
     }
   }
 
@@ -378,41 +717,138 @@ class UmkmStore extends ChangeNotifier {
   }
 
   String newId(String prefix) =>
-      '$prefix-${clock().microsecondsSinceEpoch}-${sales.length + expenses.length + products.length}';
+      '$prefix-${clock().microsecondsSinceEpoch}-${sales.length + expenses.length + products.length + users.length}';
   Future<void> get saved => _pending;
+  Map<String, dynamic> _snapshot() => {
+    'version': 3,
+    'isDemo': isDemo,
+    'monthlyTarget': monthlyTarget,
+    'autoResetMonths': autoResetMonths,
+    'nextAutoResetAt': nextAutoResetAt?.toIso8601String(),
+    'lastAutoResetAt': lastAutoResetAt?.toIso8601String(),
+    'qrisImage': qrisImage,
+    'profile': profile.toJson(),
+    'users': users.map((e) => e.toJson()).toList(),
+    'products': products.map((e) => e.toJson()).toList(),
+    'sales': sales.map((e) => e.toJson()).toList(),
+    'expenses': expenses.map((e) => e.toJson()).toList(),
+  };
+
+  void _restoreSnapshot(String raw) =>
+      _applySnapshot(jsonDecode(raw) as Map<String, dynamic>);
+
+  void _applySnapshot(Map<String, dynamic> j) {
+    final savedProfile = BusinessProfile.fromJson(j['profile']);
+    final savedProducts =
+        (j['products'] as List).map((e) => Product.fromJson(e)).toList();
+    final savedSales =
+        (j['sales'] as List).map((e) => Sale.fromJson(e)).toList();
+    final savedExpenses =
+        (j['expenses'] as List).map((e) => Expense.fromJson(e)).toList();
+    final savedUsers =
+        j['users'] is List
+            ? (j['users'] as List)
+                .map((e) => UserAccount.fromJson(e as Map<String, dynamic>))
+                .toList()
+            : <UserAccount>[];
+    final savedTarget = j['monthlyTarget'] as int;
+    final savedDemo = j['isDemo'] as bool;
+    final savedAutoResetMonths = j['autoResetMonths'] as int? ?? 0;
+    final savedNextAutoResetAt = DateTime.tryParse(
+      j['nextAutoResetAt'] as String? ?? '',
+    );
+    final savedLastAutoResetAt = DateTime.tryParse(
+      j['lastAutoResetAt'] as String? ?? '',
+    );
+    final savedQrisImage = j['qrisImage'] as String?;
+    profile = savedProfile;
+    users
+      ..clear()
+      ..addAll(savedUsers);
+    products
+      ..clear()
+      ..addAll(savedProducts);
+    sales
+      ..clear()
+      ..addAll(savedSales);
+    expenses
+      ..clear()
+      ..addAll(savedExpenses);
+    monthlyTarget = savedTarget;
+    isDemo = savedDemo;
+    autoResetMonths = savedAutoResetMonths;
+    nextAutoResetAt = savedNextAutoResetAt;
+    lastAutoResetAt = savedLastAutoResetAt;
+    qrisImage = savedQrisImage;
+    // Retire only known legacy examples; keep records entered by the user.
+    if ((j['version'] as int? ?? 1) < 3) {
+      users.removeWhere(
+        (u) =>
+            u.id == 'u1' && u.username == 'dewi' && u.verifyPassword('123456'),
+      );
+      if (savedDemo) {
+        products.removeWhere((p) => RegExp(r'^p[1-6]$').hasMatch(p.id));
+        sales.removeWhere(
+          (s) => s.id.startsWith('AY-') && s.recordedBy == 'Dewi Yulianti',
+        );
+        expenses.removeWhere((e) => const ['e1', 'e2', 'e3'].contains(e.id));
+        if (profile.businessName == 'Kafe Ayem') {
+          profile = const BusinessProfile(
+            businessName: 'Usaha Saya',
+            ownerName: '',
+            category: 'Makanan & minuman',
+            address: '',
+            phone: '',
+          );
+        }
+      }
+      isDemo = false;
+    }
+  }
+
+  Future<void> _persistSnapshot(String snapshot) =>
+      (persistence ?? SharedPreferencesAsync()).setString(storageKey, snapshot);
+
   void _changed() {
     notifyListeners();
     // Serialize writes so rapid stock changes cannot overwrite newer snapshots.
-    final snapshot = jsonEncode({
-      'version': 1,
-      'isDemo': isDemo,
-      'monthlyTarget': monthlyTarget,
-      'profile': profile.toJson(),
-      'products': products.map((e) => e.toJson()).toList(),
-      'sales': sales.map((e) => e.toJson()).toList(),
-      'expenses': expenses.map((e) => e.toJson()).toList(),
-    });
+    final snapshot = jsonEncode(_snapshot());
     _pending = _pending.then((_) async {
+      String? localError;
       try {
-        await (persistence ?? SharedPreferencesAsync()).setString(
-          storageKey,
-          snapshot,
-        );
-        if (storageError != null) {
-          storageError = null;
-          if (!_disposed) notifyListeners();
-        }
-      } catch (_) {
-        storageError =
-            'Perubahan belum tersimpan di perangkat. Coba simpan kembali.';
-        if (!_disposed) notifyListeners();
+        await _persistSnapshot(snapshot);
+      } catch (error) {
+        localError = 'Gagal menyimpan data lokal: $error';
       }
+      String? remoteError;
+      if (apiEndpoint.isNotEmpty) {
+        try {
+          await _database.writeSnapshot(
+            endpoint: apiEndpoint,
+            token: _apiToken,
+            snapshot: jsonDecode(snapshot) as Map<String, dynamic>,
+          );
+        } catch (error) {
+          remoteError = 'Gagal menyimpan ke database PHP: $error';
+        }
+      }
+      storageError = [
+        if (localError != null) localError,
+        if (remoteError != null) remoteError,
+      ].join(' ');
+      if (storageError!.isEmpty) storageError = null;
+      if (!_disposed) notifyListeners();
     });
   }
 
   void retrySave() => _changed();
   void updateProfile(BusinessProfile value) {
     profile = value;
+    _changed();
+  }
+
+  void setQrisImage(String? value) {
+    qrisImage = value;
     _changed();
   }
 
@@ -451,7 +887,7 @@ class UmkmStore extends ChangeNotifier {
   }
 
   Sale? checkout(Map<String, int> cart, String payment) {
-    if (cart.isEmpty || !['Tunai', 'QRIS', 'Transfer'].contains(payment)) {
+    if (cart.isEmpty || !['Tunai', 'QRIS'].contains(payment)) {
       return null;
     }
     final items = <SaleItem>[];
@@ -479,6 +915,7 @@ class UmkmStore extends ChangeNotifier {
       id: newId('TRX'),
       payment: payment,
       date: clock(),
+      recordedBy: currentUser?.name,
       items: items,
     );
     sales.insert(0, sale);
@@ -519,6 +956,8 @@ class UmkmStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    if (_ownsDatabase) _database.close();
+    if (_ownsPayments) _payments.close();
     super.dispose();
   }
 }

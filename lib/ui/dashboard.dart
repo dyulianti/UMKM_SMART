@@ -26,7 +26,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           PageHeading(
             eyebrow: '${_days[now.weekday - 1]}, ${formatDate(now)}',
             title:
-                '${greeting(now)}, ${store.profile.ownerName.split(' ').first}.',
+                '${greeting(now)}, ${(store.currentUser?.name ?? store.profile.ownerName).split(' ').first}.',
             subtitle: 'Langkah kecil hari ini, usaha besar esok hari.',
             action:
                 MediaQuery.sizeOf(context).width < 700

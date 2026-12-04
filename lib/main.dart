@@ -1,10 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'data/file_saver.dart';
+import 'data/spreadsheet_export.dart';
 import 'data/store.dart';
+export 'data/spreadsheet_export.dart';
 export 'data/store.dart';
 
+part 'ui/auth.dart';
 part 'ui/components.dart';
 part 'ui/dashboard.dart';
 part 'ui/catalog.dart';
@@ -129,56 +136,85 @@ class UmkmSmartAssistant extends StatefulWidget {
   State<UmkmSmartAssistant> createState() => _UmkmSmartAssistantState();
 }
 
-class _UmkmSmartAssistantState extends State<UmkmSmartAssistant> {
+class _UmkmSmartAssistantState extends State<UmkmSmartAssistant>
+    with WidgetsBindingObserver {
   late final UmkmStore store = widget.store ?? UmkmStore();
   bool loading = true;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
   }
 
   Future<void> _load() async {
     if (widget.store == null) await store.load();
+    if (!store.loadFailed) await _runScheduledReset();
     if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> _runScheduledReset() => store.runScheduledAutoReset(
+    () => buildReportWorkbookBytes(
+      store,
+      BusinessPeriod.month,
+      includeAllHistory: true,
+    ),
+  );
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !loading) {
+      _runScheduledReset();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (widget.store == null) store.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Ruang Usaha · UMKM Smart Assistant',
-    debugShowCheckedModeBanner: false,
-    theme: appTheme(),
-    home:
-        loading
-            ? const Scaffold(body: Center(child: BrandMark(large: true)))
-            : store.loadFailed
-            ? Scaffold(
-              body: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 480),
-                  child: EmptyView(
-                    icon: Icons.folder_off_outlined,
-                    title: 'Data lokal belum bisa dibuka',
-                    message:
-                        'Data sebelumnya tetap disimpan. Coba baca kembali untuk melanjutkan.',
-                    action: FilledButton(
-                      onPressed: () {
-                        setState(() => loading = true);
-                        _load();
-                      },
-                      child: const Text('Coba kembali'),
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: store,
+    builder:
+        (context, _) => MaterialApp(
+          title: 'Ruang Usaha · UMKM Smart Assistant',
+          debugShowCheckedModeBanner: false,
+          theme: appTheme(),
+          home:
+              loading
+                  ? const Scaffold(body: Center(child: BrandMark(large: true)))
+                  : store.loadFailed
+                  ? Scaffold(
+                    body: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 480),
+                        child: EmptyView(
+                          icon: Icons.folder_off_outlined,
+                          title: 'Data lokal belum bisa dibuka',
+                          message: [
+                            'Data sebelumnya tetap disimpan dan tidak diubah.',
+                            if (store.storageError != null)
+                              store.storageError!,
+                            'Periksa rincian error, lalu coba baca kembali.',
+                          ].join('\n\n'),
+                          action: FilledButton(
+                            onPressed: () {
+                              setState(() => loading = true);
+                              _load();
+                            },
+                            child: const Text('Coba kembali'),
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              ),
-            )
-            : MainShell(store: store),
+                  )
+                  : !store.isLoggedIn
+                  ? LoginScreen(store: store)
+                  : MainShell(store: store),
+        ),
   );
 }
 
@@ -410,9 +446,74 @@ class _MainShellState extends State<MainShell> {
                                 ),
                               ),
                               const SizedBox(width: 7),
-                              InkWell(
-                                onTap: () => setState(() => index = 4),
-                                borderRadius: BorderRadius.circular(14),
+                              PopupMenuButton<String>(
+                                tooltip: 'Akun pengguna',
+                                onSelected: (action) async {
+                                  if (action == 'settings') {
+                                    setState(() => index = 4);
+                                  } else if (action == 'users') {
+                                    go(
+                                      context,
+                                      UserManagementScreen(store: widget.store),
+                                    );
+                                  } else if (action == 'logout') {
+                                    if (await confirm(
+                                      context,
+                                      title: 'Keluar dari akun?',
+                                      message:
+                                          'Anda perlu masuk kembali untuk mengakses aplikasi.',
+                                      button: 'Keluar',
+                                    )) {
+                                      await widget.store.logout();
+                                    }
+                                  }
+                                },
+                                itemBuilder: (_) {
+                                  final user = widget.store.currentUser;
+                                  return [
+                                    if (user != null)
+                                      PopupMenuItem<String>(
+                                        enabled: false,
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              user.name,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                color: _ink,
+                                                fontSize: 13,
+                                              ),
+                                            ),
+                                            Text(
+                                              '@${user.username} · ${user.role}',
+                                              style: const TextStyle(
+                                                color: _muted,
+                                                fontSize: 11,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    const PopupMenuDivider(),
+                                    const PopupMenuItem(
+                                      value: 'settings',
+                                      child: Text('Pengaturan usaha'),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'users',
+                                      child: Text('Kelola pengguna'),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'logout',
+                                      child: Text(
+                                        'Keluar akun',
+                                        style: TextStyle(color: _red),
+                                      ),
+                                    ),
+                                  ];
+                                },
                                 child: Container(
                                   width: 38,
                                   height: 38,
@@ -422,7 +523,10 @@ class _MainShellState extends State<MainShell> {
                                     borderRadius: BorderRadius.circular(13),
                                   ),
                                   child: Text(
-                                    initials(widget.store.profile.ownerName),
+                                    initials(
+                                      widget.store.currentUser?.name ??
+                                          widget.store.profile.ownerName,
+                                    ),
                                     style: const TextStyle(
                                       color: _forest,
                                       fontWeight: FontWeight.w700,

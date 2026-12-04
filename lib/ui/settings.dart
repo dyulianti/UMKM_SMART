@@ -13,8 +13,86 @@ class SettingsScreen extends StatelessWidget {
             const PageHeading(
               eyebrow: 'Ruang milikmu',
               title: 'Usaha baik, berawal dari kamu.',
-              subtitle: 'Atur identitas usaha dan jadikan ruang ini milikmu.',
+              subtitle: 'Atur identitas usaha, akun pengguna, dan penyimpanan.',
             ),
+            if (store.currentUser case final user?) ...[
+              Panel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 48,
+                          height: 48,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: _forest,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            initials(user.name),
+                            style: const TextStyle(
+                              color: _lime,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                user.name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 16,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '@${user.username} · ${user.role}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: _muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('settings-logout'),
+                          onPressed: () async {
+                            if (await confirm(
+                              context,
+                              title: 'Keluar dari akun?',
+                              message:
+                                  'Sesi saat ini akan ditutup. Data usaha tetap tersimpan.',
+                              button: 'Keluar',
+                            )) {
+                              await store.logout();
+                            }
+                          },
+                          icon: const Icon(Icons.logout_rounded, size: 17),
+                          label: const Text('Keluar'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    SettingsRow(
+                      icon: Icons.group_outlined,
+                      title: 'Kelola pengguna',
+                      subtitle: '${store.users.length} akun terdaftar',
+                      onTap:
+                          () => go(context, UserManagementScreen(store: store)),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 22),
+            ],
             Panel(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -91,6 +169,8 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 22),
+            _QrisSettingsPanel(store: store),
+            const SizedBox(height: 22),
             if (store.isDemo) ...[
               Panel(
                 color: const Color(0xFFEAF0DF),
@@ -140,8 +220,8 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   SettingsRow(
                     icon: Icons.description_outlined,
-                    title: 'Laporan & salin CSV',
-                    subtitle: 'Ringkasan keuangan sesuai periode',
+                    title: 'Laporan & Spreadsheet',
+                    subtitle: 'Persentase laba, histori & unduh Excel/CSV',
                     onTap: () => go(context, ReportScreen(store: store)),
                   ),
                   SettingsRow(
@@ -156,6 +236,42 @@ class SettingsScreen extends StatelessWidget {
                     title: 'Studio promosi',
                     subtitle: 'Template konten untuk produkmu',
                     onTap: () => go(context, MarketingScreen(store: store)),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 22),
+            _AutoResetSettingsPanel(store: store),
+            const SizedBox(height: 22),
+            Panel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SectionHeading('Penyimpanan database'),
+                  SettingsRow(
+                    icon: Icons.dns_outlined,
+                    title: 'PHP & MySQL',
+                    subtitle:
+                        store.apiEndpoint.isEmpty
+                            ? 'Belum terhubung · data tetap tersimpan lokal'
+                            : store.apiEndpoint,
+                    onTap: () => _configureDatabase(context, store),
+                  ),
+                  if (store.storageError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      store.storageError!,
+                      style: const TextStyle(
+                        color: _red,
+                        fontSize: 12,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Server berisi satu ruang usaha bersama. Saat tersambung, data server menggantikan data lokal jika database sudah berisi data.',
+                    style: TextStyle(fontSize: 12, color: _muted, height: 1.4),
                   ),
                 ],
               ),
@@ -217,7 +333,7 @@ class SettingsScreen extends StatelessWidget {
                         ),
                         SizedBox(height: 5),
                         Text(
-                          'Data disimpan di perangkat ini tanpa akun online. Salin laporan secara berkala sebelum menghapus aplikasi atau berpindah perangkat.',
+                          'Gunakan HTTPS dan autentikasi pengguna sebelum membuka API ke internet. API key bersama sesuai untuk pengembangan di jaringan lokal saja.',
                           style: TextStyle(fontSize: 12, color: _muted),
                         ),
                       ],
@@ -229,6 +345,378 @@ class SettingsScreen extends StatelessWidget {
           ],
         ),
   );
+}
+
+class _QrisSettingsPanel extends StatefulWidget {
+  final UmkmStore store;
+  const _QrisSettingsPanel({required this.store});
+
+  @override
+  State<_QrisSettingsPanel> createState() => _QrisSettingsPanelState();
+}
+
+class _QrisSettingsPanelState extends State<_QrisSettingsPanel> {
+  bool uploading = false;
+
+  Future<void> _pickQris() async {
+    setState(() => uploading = true);
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1000,
+        maxHeight: 1000,
+        imageQuality: 85,
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      if (bytes.length > 600 * 1024) {
+        if (mounted) showSnack(context, 'Ukuran gambar QRIS maksimal 600 KB.');
+        return;
+      }
+      widget.store.setQrisImage(base64Encode(bytes));
+      await widget.store.saved;
+      if (mounted) showSnack(context, 'QRIS usaha berhasil disimpan.');
+    } catch (error) {
+      if (mounted) showSnack(context, 'Gagal memilih gambar QRIS: $error');
+    } finally {
+      if (mounted) setState(() => uploading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final image = ProductArt.decodePhoto(widget.store.qrisImage);
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SectionHeading('Kode QRIS usaha'),
+          const Text(
+            'Unggah foto atau gambar QRIS agar dapat ditampilkan kepada pelanggan saat checkout.',
+            style: TextStyle(fontSize: 12, color: _muted),
+          ),
+          if (image != null) ...[
+            const SizedBox(height: 14),
+            Center(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Image.memory(
+                  image,
+                  width: 220,
+                  height: 220,
+                  fit: BoxFit.contain,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 10,
+            children: [
+              OutlinedButton.icon(
+                key: const ValueKey('settings-upload-qris'),
+                onPressed: uploading ? null : _pickQris,
+                icon:
+                    uploading
+                        ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                        : const Icon(Icons.upload_file_rounded),
+                label: Text(image == null ? 'Unggah QRIS' : 'Ganti QRIS'),
+              ),
+              if (image != null)
+                TextButton.icon(
+                  key: const ValueKey('settings-remove-qris'),
+                  onPressed: () async {
+                    if (!await confirm(
+                      context,
+                      title: 'Hapus gambar QRIS?',
+                      message:
+                          'QRIS tidak akan tersedia saat pelanggan memilih metode ini.',
+                      button: 'Hapus',
+                    )) {
+                      return;
+                    }
+                    widget.store.setQrisImage(null);
+                    await widget.store.saved;
+                  },
+                  icon: const Icon(Icons.delete_outline_rounded),
+                  label: const Text('Hapus'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Gambar disimpan bersama data usaha. Maksimal 600 KB.',
+            style: TextStyle(fontSize: 11, color: _muted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AutoResetSettingsPanel extends StatefulWidget {
+  final UmkmStore store;
+  const _AutoResetSettingsPanel({required this.store});
+
+  @override
+  State<_AutoResetSettingsPanel> createState() =>
+      _AutoResetSettingsPanelState();
+}
+
+class _AutoResetSettingsPanelState extends State<_AutoResetSettingsPanel> {
+  bool downloading = false;
+
+  String _archiveFileName() {
+    final date = widget.store.lastAutoResetAt ?? widget.store.clock();
+    final stamp =
+        '${date.year}${date.month.toString().padLeft(2, '0')}${date.day.toString().padLeft(2, '0')}';
+    return 'arsip_sebelum_reset_$stamp.xlsx';
+  }
+
+  Future<void> _downloadArchive() async {
+    setState(() => downloading = true);
+    try {
+      final bytes = await widget.store.readAutoResetArchive();
+      if (bytes == null) {
+        throw StateError('Arsip otomatis belum tersedia.');
+      }
+      final fileName = _archiveFileName();
+      final saved = await saveReportFile(
+        fileName: fileName,
+        bytes: bytes,
+        mimeType:
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+      if (mounted) {
+        showSnack(
+          context,
+          saved == null
+              ? 'Pengunduhan arsip dibatalkan.'
+              : 'Arsip spreadsheet berhasil diunduh: $fileName',
+        );
+      }
+    } catch (error) {
+      if (mounted) showSnack(context, 'Gagal mengunduh arsip: $error');
+    } finally {
+      if (mounted) setState(() => downloading = false);
+    }
+  }
+
+  Future<void> _changeInterval(int? months) async {
+    if (months == null) return;
+    if (months > 0 &&
+        !await confirm(
+          context,
+          title: 'Aktifkan reset terjadwal?',
+          message:
+              'Sebelum reset, aplikasi akan menyimpan semua histori penjualan dan pengeluaran ke arsip Excel. Setelah arsip tersimpan, hanya histori penjualan dan pengeluaran yang dikosongkan. Akun, profil, produk, dan stok tetap ada. Reset berjalan saat aplikasi dibuka atau kembali aktif setelah tanggal jadwal.',
+          button: 'Aktifkan',
+        )) {
+      setState(() {});
+      return;
+    }
+    try {
+      await widget.store.configureAutoReset(months);
+      if (mounted) {
+        showSnack(
+          context,
+          months == 0
+              ? 'Reset otomatis dinonaktifkan.'
+              : 'Jadwal reset otomatis berhasil disimpan.',
+        );
+      }
+    } catch (error) {
+      if (mounted) showSnack(context, 'Gagal mengatur reset otomatis: $error');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final nextReset = widget.store.nextAutoResetAt;
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SectionHeading('Reset dan arsip otomatis'),
+          const Text(
+            'Pilih jadwal arsip dan reset histori. Jika aplikasi sedang tertutup pada tanggal jadwal, proses dilakukan saat aplikasi dibuka kembali.',
+            style: TextStyle(fontSize: 12, color: _muted),
+          ),
+          const SizedBox(height: 14),
+          InputDecorator(
+            decoration: const InputDecoration(labelText: 'Jadwal reset'),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<int>(
+                key: const ValueKey('auto-reset-interval'),
+                value: widget.store.autoResetMonths,
+                isExpanded: true,
+                items: const [
+                  DropdownMenuItem(value: 0, child: Text('Nonaktif')),
+                  DropdownMenuItem(value: 1, child: Text('Setiap bulan')),
+                  DropdownMenuItem(value: 3, child: Text('Setiap 3 bulan')),
+                  DropdownMenuItem(value: 6, child: Text('Setiap 6 bulan')),
+                  DropdownMenuItem(value: 12, child: Text('Setiap tahun')),
+                ],
+                onChanged: _changeInterval,
+              ),
+            ),
+          ),
+          if (nextReset != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Reset berikutnya: ${formatDate(nextReset)}',
+              style: const TextStyle(fontSize: 12, color: _green),
+            ),
+          ],
+          if (widget.store.hasAutoResetArchive) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const ValueKey('download-reset-archive'),
+              onPressed: downloading ? null : _downloadArchive,
+              icon:
+                  downloading
+                      ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                      : const Icon(Icons.download_rounded),
+              label: const Text('Unduh arsip reset terakhir (Excel)'),
+            ),
+          ],
+          const SizedBox(height: 10),
+          const Text(
+            'Arsip disimpan sebelum penghapusan histori. Reset hanya mengosongkan penjualan dan pengeluaran; akun, profil, produk, stok, serta pengaturan tidak dihapus.',
+            style: TextStyle(fontSize: 11, color: _muted, height: 1.4),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> _configureDatabase(BuildContext context, UmkmStore store) async {
+  final endpoint = TextEditingController(text: store.apiEndpoint);
+  final token = TextEditingController();
+  var busy = false;
+  String? errorText;
+  await showDialog<void>(
+    context: context,
+    builder:
+        (dialogContext) => StatefulBuilder(
+          builder:
+              (dialogContext, setDialogState) => AlertDialog(
+                title: const Text('Sambungkan PHP & MySQL'),
+                content: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextField(
+                        controller: endpoint,
+                        keyboardType: TextInputType.url,
+                        decoration: const InputDecoration(
+                          labelText: 'URL endpoint api.php',
+                          hintText: 'http://10.0.2.2/umkm_api/api.php',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: token,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          labelText: 'API token',
+                          hintText: 'Token dari konfigurasi server PHP',
+                          helperText: 'Kosongkan untuk memakai token tersimpan',
+                        ),
+                      ),
+                      if (errorText != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          errorText!,
+                          style: const TextStyle(color: _red, fontSize: 12),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Pertama kali tersambung: data lokal dikirim jika database kosong; jika sudah berisi data, data server akan dimuat ke perangkat ini.',
+                        style: TextStyle(
+                          color: _muted,
+                          fontSize: 12,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: busy ? null : () => Navigator.pop(dialogContext),
+                    child: const Text('Batal'),
+                  ),
+                  if (store.apiEndpoint.isNotEmpty)
+                    TextButton(
+                      onPressed:
+                          busy
+                              ? null
+                              : () async {
+                                await store.disconnectRemote();
+                                if (dialogContext.mounted) {
+                                  Navigator.pop(dialogContext);
+                                }
+                              },
+                      child: const Text('Putuskan'),
+                    ),
+                  FilledButton(
+                    onPressed:
+                        busy
+                            ? null
+                            : () async {
+                              setDialogState(() {
+                                busy = true;
+                                errorText = null;
+                              });
+                              try {
+                                await store.configureRemote(
+                                  endpoint: endpoint.text,
+                                  token: token.text,
+                                );
+                                if (dialogContext.mounted) {
+                                  Navigator.pop(dialogContext);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Database PHP berhasil disambungkan dan disinkronkan.',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              } catch (error) {
+                                setDialogState(() {
+                                  busy = false;
+                                  errorText = error.toString();
+                                });
+                              }
+                            },
+                    child:
+                        busy
+                            ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                            : const Text('Sambungkan & sinkronkan'),
+                  ),
+                ],
+              ),
+        ),
+  );
+  endpoint.dispose();
+  token.dispose();
 }
 
 class _ContactRow extends StatelessWidget {

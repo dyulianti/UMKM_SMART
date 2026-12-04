@@ -37,6 +37,28 @@ buka **Usaha → Mulai usaha sendiri**, isi identitas, lalu konfirmasikan pengha
 data contoh. Penyimpanan lokal tersedia secara default; backend PHP/MySQL dapat
 disambungkan dari halaman **Usaha**.
 
+Pada pemasangan baru, daftarkan akun Pemilik dengan nama, email, username,
+kata sandi, dan nama usaha. Pemilik dapat masuk menggunakan email atau username;
+Kasir masuk menggunakan username dan kata sandi yang dibuat Pemilik melalui
+**Kelola pengguna**. Untuk berganti dari akun Pemilik ke akun Kasir pada perangkat
+yang sama, pilih **Ganti akun**, lalu masuk dengan kredensial Kasir. Akun dan hash
+kata sandi disimpan di data lokal dan ikut tersinkron jika PHP/MySQL terhubung.
+
+## Firebase Authentication dan Firestore (Android)
+
+Konfigurasi Android berada di `android/app/google-services.json` dan harus
+berasal dari project Firebase yang sama dengan aplikasi
+`com.example.umkm_smart_assistant`. Aktifkan provider **Email/Password** di
+Firebase Authentication, buat database Cloud Firestore di lokasi
+`asia-southeast2`, lalu terapkan aturan dari `firestore.rules` melalui Firebase
+Console atau `firebase deploy --only firestore:rules --project umkm-smart-be572`.
+
+Akun Pemilik memakai Firebase Authentication. Saat login pertama akun Pemilik
+lokal, password lamanya digunakan untuk membuat/menautkan akun Firebase, lalu
+snapshot usaha disinkronkan ke dokumen milik UID tersebut. Data tetap tersimpan
+lokal dan dapat dibuka saat Firebase offline. Hash password akun (termasuk Kasir)
+tidak pernah dikirim ke Firestore; akun Kasir tetap tersimpan lokal di perangkat.
+
 ## Fitur
 
 - Dashboard: omzet, laba, biaya, grafik 7 hari, target bulanan, dan peringatan stok.
@@ -119,10 +141,10 @@ Kegagalan menyimpan dan sinkronisasi ditampilkan di aplikasi; kegagalan membaca
 data lokal menghentikan pembukaan ruang kerja agar data sebelumnya tidak tertimpa.
 
 Penyimpanan ini ditujukan untuk prototipe/pencatatan ringan, belum menjadi
-database transaksi produksi atau login online. Tunai/QRIS/Transfer manual tetap
-merupakan pencatatan, bukan verifikasi pembayaran. CSV adalah salinan laporan, bukan cadangan yang dapat
-dipulihkan otomatis. Pemakaian produksi memerlukan autentikasi per pengguna,
-backup/restore, dan strategi sinkronisasi sesuai kebutuhan.
+database transaksi produksi. Tunai/QRIS/Transfer manual tetap merupakan pencatatan,
+bukan verifikasi pembayaran. CSV adalah salinan laporan, bukan cadangan yang dapat
+dipulihkan otomatis. Pemakaian produksi memerlukan backup/restore dan strategi
+sinkronisasi sesuai kebutuhan.
 
 Laba = **omzet − modal produk terjual − pengeluaran**. Pengisian stok hanya menambah
 persediaan. Hindari mencatat biaya modal yang sama sebagai pengeluaran lagi.

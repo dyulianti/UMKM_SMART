@@ -302,10 +302,11 @@ void main() {
     await tester.pumpAndSettle();
     final regFields = find.byType(TextFormField);
     await tester.enterText(regFields.at(0), 'Sinta');
-    await tester.enterText(regFields.at(1), 'sinta');
-    await tester.enterText(regFields.at(2), 'rahasia123');
+    await tester.enterText(regFields.at(1), 'sinta@contoh.com');
+    await tester.enterText(regFields.at(2), 'sinta');
     await tester.enterText(regFields.at(3), 'rahasia123');
-    await tester.enterText(regFields.at(4), 'Usaha Sinta');
+    await tester.enterText(regFields.at(4), 'rahasia123');
+    await tester.enterText(regFields.at(5), 'Usaha Sinta');
     await tester.ensureVisible(find.byKey(const ValueKey('register-submit')));
     await tester.tap(find.byKey(const ValueKey('register-submit')));
     await tester.pumpAndSettle();
@@ -319,12 +320,18 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('settings-logout')));
+    await tester.tap(find.byKey(const ValueKey('settings-switch-account')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Keluar'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Ganti akun'));
     await tester.pumpAndSettle();
 
     expect(find.text('Selamat datang kembali'), findsOneWidget);
+    expect(
+      find.text(
+        'Pemilik masuk dengan email, sedangkan Kasir masuk dengan username.',
+      ),
+      findsOneWidget,
+    );
     expect(find.byKey(const ValueKey('demo-login')), findsNothing);
     expect(tester.takeException(), isNull);
   });

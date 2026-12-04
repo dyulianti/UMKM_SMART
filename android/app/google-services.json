@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "429573418682",
+    "project_id": "umkm-smart-be572",
+    "storage_bucket": "umkm-smart-be572.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:429573418682:android:2243ec7cef6dd3b2e19c83",
+        "android_client_info": {
+          "package_name": "com.example.umkm_smart_assistant"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBM3amP4HgsxlO09zyIBf-HjNIw23MC0_U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -8,6 +8,73 @@ import 'package:shared_preferences_platform_interface/in_memory_shared_preferenc
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:umkm_smart_assistant/main.dart';
 
+class _FakeOwnerCloudService implements OwnerCloudService {
+  String? _uid;
+  String? _email;
+  String? _password;
+  Map<String, dynamic>? snapshot;
+  OwnerCloudException? authenticationFailure;
+  OwnerCloudException? createFailure;
+
+  @override
+  String? get currentUserId => _uid;
+
+  @override
+  String? get currentUserEmail => _email;
+
+  @override
+  Future<String> createOwner(String email, String password) async {
+    if (createFailure != null) throw createFailure!;
+    if (_email != null) {
+      throw const OwnerCloudException(
+        'Email sudah terdaftar.',
+        code: 'email-already-in-use',
+      );
+    }
+    _uid = 'firebase-owner-1';
+    _email = email.toLowerCase();
+    _password = password;
+    return _uid!;
+  }
+
+  @override
+  Future<String> authenticateLegacyOwner(String email, String password) async {
+    if (authenticationFailure != null) throw authenticationFailure!;
+    if (_email == null) return createOwner(email, password);
+    return signInOwner(email, password);
+  }
+
+  @override
+  Future<String> signInOwner(String email, String password) async {
+    if (_email != email.toLowerCase() || _password != password) {
+      throw const OwnerCloudException(
+        'Email atau kata sandi Firebase tidak sesuai.',
+      );
+    }
+    return _uid!;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> readBusinessSnapshot(String ownerId) async =>
+      ownerId == _uid ? snapshot : null;
+
+  @override
+  Future<void> writeBusinessSnapshot(
+    String ownerId,
+    Map<String, dynamic> value,
+  ) async {
+    if (ownerId != _uid) throw StateError('Unexpected Firebase owner ID.');
+    snapshot = Map<String, dynamic>.from(value);
+  }
+
+  @override
+  Future<void> signOut() async {
+    _uid = null;
+    _email = null;
+    _password = null;
+  }
+}
+
 void main() {
   final now = DateTime(2026, 10, 17, 14, 30);
   late UmkmStore store;
@@ -34,6 +101,7 @@ void main() {
       expect(fresh.isDemo, isFalse);
       await fresh.registerAccount(
         name: 'Rani',
+        email: 'rani@contoh.com',
         username: 'rani',
         password: 'rahasia123',
         initialProfile: const BusinessProfile(
@@ -48,12 +116,158 @@ void main() {
       final reopened = UmkmStore(clock: () => now);
       await reopened.load();
       expect(reopened.users.single.username, 'rani');
+      expect(reopened.users.single.email, 'rani@contoh.com');
       expect(reopened.profile.businessName, 'Warung Rani');
       expect(reopened.products, isEmpty);
       expect(reopened.sales, isEmpty);
       expect(reopened.expenses, isEmpty);
+      await reopened.logout();
+      final loggedIn = await reopened.login(
+        identifier: 'RANI@CONTOH.COM',
+        password: 'rahasia123',
+      );
+      expect(loggedIn.id, reopened.currentUser?.id);
       fresh.dispose();
       reopened.dispose();
+    },
+  );
+
+  test(
+    'Firebase owner registration syncs data without password hashes',
+    () async {
+      final cloud = _FakeOwnerCloudService();
+      final firstInstall = UmkmStore(clock: () => now, ownerCloud: cloud);
+      await firstInstall.load();
+      await firstInstall.registerAccount(
+        name: 'Rani',
+        email: 'rani@contoh.com',
+        username: 'rani',
+        password: 'rahasia123',
+        initialProfile: const BusinessProfile(
+          businessName: 'Warung Rani',
+          ownerName: 'Rani',
+          category: 'Makanan',
+          address: '',
+          phone: '',
+        ),
+      );
+      firstInstall.saveProduct(
+        const Product(
+          id: 'rani-product',
+          name: 'Kopi',
+          category: 'Minuman',
+          cost: 2000,
+          price: 5000,
+          stock: 10,
+          minStock: 2,
+        ),
+      );
+      await firstInstall.login(
+        identifier: 'rani@contoh.com',
+        password: 'rahasia123',
+      );
+
+      expect(cloud.snapshot?['profile']['businessName'], 'Warung Rani');
+      expect(
+        (cloud.snapshot?['products'] as List).single['id'],
+        'rani-product',
+      );
+      expect(jsonEncode(cloud.snapshot), isNot(contains('passwordHash')));
+
+      SharedPreferencesAsyncPlatform.instance =
+          InMemorySharedPreferencesAsync.empty();
+      final secondInstall = UmkmStore(clock: () => now, ownerCloud: cloud);
+      await secondInstall.load();
+      final restored = await secondInstall.login(
+        identifier: 'rani@contoh.com',
+        password: 'rahasia123',
+      );
+
+      expect(restored.email, 'rani@contoh.com');
+      expect(restored.verifyPassword('rahasia123'), isTrue);
+      expect(secondInstall.profile.businessName, 'Warung Rani');
+      expect(secondInstall.productById('rani-product')?.stock, 10);
+      await firstInstall.saved;
+      await secondInstall.saved;
+      firstInstall.dispose();
+      secondInstall.dispose();
+    },
+  );
+
+  test(
+    'legacy owner login creates Firebase account and migrates snapshot',
+    () async {
+      final legacy = UmkmStore(clock: () => now);
+      await legacy.load();
+      await legacy.registerAccount(
+        name: 'Dewi',
+        email: 'dewi@contoh.com',
+        username: 'dewi',
+        password: 'passwordlama',
+        initialProfile: const BusinessProfile(
+          businessName: 'Toko Lama',
+          ownerName: 'Dewi',
+          category: 'Makanan',
+          address: '',
+          phone: '',
+        ),
+      );
+      await legacy.saved;
+
+      final cloud = _FakeOwnerCloudService();
+      final migrated = UmkmStore(clock: () => now, ownerCloud: cloud);
+      await migrated.load();
+      await migrated.login(
+        identifier: 'dewi@contoh.com',
+        password: 'passwordlama',
+      );
+
+      expect(cloud.currentUserId, isNotNull);
+      expect(cloud.snapshot?['profile']['businessName'], 'Toko Lama');
+      expect(jsonEncode(cloud.snapshot), isNot(contains('passwordHash')));
+      await legacy.saved;
+      await migrated.saved;
+      legacy.dispose();
+      migrated.dispose();
+    },
+  );
+
+  test(
+    'local owner login stays available when Firebase is unreachable',
+    () async {
+      final legacy = UmkmStore(clock: () => now);
+      await legacy.load();
+      await legacy.registerAccount(
+        name: 'Dewi',
+        email: 'dewi@contoh.com',
+        username: 'dewi',
+        password: 'passwordlama',
+      );
+      await legacy.saved;
+
+      final cloud =
+          _FakeOwnerCloudService()
+            ..authenticationFailure = const OwnerCloudException(
+              'Periksa koneksi internet.',
+              unavailable: true,
+            );
+      final offline = UmkmStore(clock: () => now, ownerCloud: cloud);
+      await offline.load();
+      final owner = await offline.login(
+        identifier: 'dewi@contoh.com',
+        password: 'passwordlama',
+      );
+
+      expect(owner.role, 'Pemilik');
+      expect(offline.isLoggedIn, isTrue);
+      expect(
+        offline.storageError,
+        contains('data lokal tetap dapat digunakan'),
+      );
+      await legacy.saved;
+      await offline.saved;
+      legacy.dispose();
+      offline.dispose();
     },
   );
 
@@ -291,21 +505,29 @@ void main() {
       expect(store.isLoggedIn, isFalse);
 
       await expectLater(
-        () => store.login(username: 'dewi', password: 'wrong'),
+        () => store.login(identifier: 'dewi', password: 'wrong'),
         throwsFormatException,
       );
 
-      final loggedIn = await store.login(username: 'dewi', password: '123456');
+      final loggedIn = await store.login(
+        identifier: 'dewi',
+        password: '123456',
+      );
       expect(loggedIn.name, 'Dewi Yulianti');
       expect(store.isLoggedIn, isTrue);
 
-      final registered = await store.registerAccount(
+      store.addStaffUser(
         name: 'Budi Santoso',
         username: 'budi',
         password: 'password123',
-        role: 'Kasir',
       );
-      expect(store.currentUser?.id, registered.id);
+      expect(store.isOwner, isTrue);
+      await store.logout();
+      final staff = await store.login(
+        identifier: 'budi',
+        password: 'password123',
+      );
+      expect(staff.name, 'Budi Santoso');
       expect(store.isOwner, isFalse);
 
       await store.saved;
@@ -324,6 +546,28 @@ void main() {
       afterLogout.dispose();
     },
   );
+
+  test('staff user can log in after the owner creates the account', () async {
+    store.addStaffUser(
+      name: 'Sinta',
+      username: 'sinta',
+      password: 'rahasia123',
+    );
+    await store.saved;
+    await store.logout();
+
+    final reopened = UmkmStore(clock: () => now);
+    await reopened.load();
+    final employee = await reopened.login(
+      identifier: 'SINTA',
+      password: 'rahasia123',
+    );
+
+    expect(employee.name, 'Sinta');
+    expect(employee.role, 'Kasir');
+    expect(reopened.currentUser?.id, employee.id);
+    reopened.dispose();
+  });
 
   test('product photo persists across saves and reloads', () async {
     final samplePhoto = base64Encode(utf8.encode('fake-image-bytes'));
@@ -395,7 +639,7 @@ void main() {
   test(
     'spreadsheet workbook builds all integrated sheets with percentages',
     () async {
-      await store.login(username: 'dewi', password: '123456');
+      await store.login(identifier: 'dewi', password: '123456');
       store.checkout({'p1': 2}, 'QRIS');
 
       final analytics = BusinessAnalytics.fromStore(

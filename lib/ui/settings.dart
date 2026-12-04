@@ -63,20 +63,23 @@ class SettingsScreen extends StatelessWidget {
                           ),
                         ),
                         OutlinedButton.icon(
-                          key: const ValueKey('settings-logout'),
+                          key: const ValueKey('settings-switch-account'),
                           onPressed: () async {
                             if (await confirm(
                               context,
-                              title: 'Keluar dari akun?',
+                              title: 'Ganti akun?',
                               message:
-                                  'Sesi saat ini akan ditutup. Data usaha tetap tersimpan.',
-                              button: 'Keluar',
+                                  'Sesi saat ini akan ditutup. Setelahnya, masuk dengan username dan kata sandi akun karyawan.',
+                              button: 'Ganti akun',
                             )) {
                               await store.logout();
                             }
                           },
-                          icon: const Icon(Icons.logout_rounded, size: 17),
-                          label: const Text('Keluar'),
+                          icon: const Icon(
+                            Icons.switch_account_outlined,
+                            size: 17,
+                          ),
+                          label: const Text('Ganti akun'),
                         ),
                       ],
                     ),

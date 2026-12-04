@@ -11,9 +11,10 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _loginForm = GlobalKey<FormState>();
   final _registerForm = GlobalKey<FormState>();
-  final _username = TextEditingController();
+  final _loginIdentifier = TextEditingController();
   final _password = TextEditingController();
   final _regName = TextEditingController();
+  final _regEmail = TextEditingController();
   final _regUsername = TextEditingController();
   final _regPassword = TextEditingController();
   final _regConfirm = TextEditingController();
@@ -23,15 +24,15 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePassword = true;
   bool _obscureRegPassword = true;
   bool _busy = false;
-  String _regRole = 'Pemilik';
   String? _errorText;
 
   @override
   void dispose() {
     for (final c in [
-      _username,
+      _loginIdentifier,
       _password,
       _regName,
+      _regEmail,
       _regUsername,
       _regPassword,
       _regConfirm,
@@ -50,7 +51,7 @@ class _LoginScreenState extends State<LoginScreen> {
     });
     try {
       await widget.store.login(
-        username: _username.text,
+        identifier: _loginIdentifier.text,
         password: _password.text,
       );
     } on FormatException catch (error) {
@@ -77,22 +78,18 @@ class _LoginScreenState extends State<LoginScreen> {
       _errorText = null;
     });
     try {
-      BusinessProfile? freshProfile;
-      if (widget.store.users.isEmpty) {
-        freshProfile = BusinessProfile(
+      await widget.store.registerAccount(
+        name: _regName.text,
+        email: _regEmail.text,
+        username: _regUsername.text,
+        password: _regPassword.text,
+        initialProfile: BusinessProfile(
           businessName: _regBusinessName.text.trim(),
           ownerName: _regName.text.trim(),
           category: 'Makanan & minuman',
           address: '',
           phone: '',
-        );
-      }
-      await widget.store.registerAccount(
-        name: _regName.text,
-        username: _regUsername.text,
-        password: _regPassword.text,
-        role: _regRole,
-        initialProfile: freshProfile,
+        ),
       );
     } on FormatException catch (error) {
       if (mounted) {
@@ -128,44 +125,45 @@ class _LoginScreenState extends State<LoginScreen> {
                   Text(
                     _isRegister
                         ? 'Buat akun untuk mengelola usaha bersama.'
-                        : 'Masuk untuk mengakses kasir, produk, dan laporan.',
+                        : 'Pemilik masuk dengan email, sedangkan Kasir masuk dengan username.',
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: _muted, fontSize: 13),
                   ),
                   const SizedBox(height: 24),
-                  Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFECEFE6),
-                      borderRadius: BorderRadius.circular(13),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: _AuthTabButton(
-                            label: 'Masuk',
-                            selected: !_isRegister,
-                            onTap:
-                                () => setState(() {
-                                  _isRegister = false;
-                                  _errorText = null;
-                                }),
+                  if (widget.store.users.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFECEFE6),
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _AuthTabButton(
+                              label: 'Masuk',
+                              selected: !_isRegister,
+                              onTap:
+                                  () => setState(() {
+                                    _isRegister = false;
+                                    _errorText = null;
+                                  }),
+                            ),
                           ),
-                        ),
-                        Expanded(
-                          child: _AuthTabButton(
-                            label: 'Daftar Akun',
-                            selected: _isRegister,
-                            onTap:
-                                () => setState(() {
-                                  _isRegister = true;
-                                  _errorText = null;
-                                }),
+                          Expanded(
+                            child: _AuthTabButton(
+                              label: 'Daftar Akun',
+                              selected: _isRegister,
+                              onTap:
+                                  () => setState(() {
+                                    _isRegister = true;
+                                    _errorText = null;
+                                  }),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
                   const SizedBox(height: 20),
                   Panel(
                     child: Column(
@@ -224,9 +222,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                                 const SizedBox(height: 20),
                                 Field(
-                                  'Username',
-                                  controller: _username,
-                                  hint: 'Contoh: dewi',
+                                  'Email pemilik / username kasir',
+                                  controller: _loginIdentifier,
+                                  hint: 'email@usaha.id atau kasir1',
                                 ),
                                 const Text(
                                   'Kata sandi',
@@ -298,9 +296,21 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                                 const SizedBox(height: 18),
                                 Field(
-                                  'Nama lengkap',
+                                  'Nama pemilik',
                                   controller: _regName,
                                   hint: 'Contoh: Budi Santoso',
+                                ),
+                                Field(
+                                  'Email pemilik',
+                                  controller: _regEmail,
+                                  hint: 'nama@contoh.com',
+                                  validator: (value) {
+                                    final email = (value ?? '').trim();
+                                    if (!isValidEmailAddress(email)) {
+                                      return 'Masukkan alamat email yang valid';
+                                    }
+                                    return null;
+                                  },
                                 ),
                                 Field(
                                   'Username',
@@ -314,28 +324,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                     }
                                     return null;
                                   },
-                                ),
-                                const Text(
-                                  'Peran pengguna',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                DropdownButtonFormField<String>(
-                                  initialValue: _regRole,
-                                  items:
-                                      const ['Pemilik', 'Kasir']
-                                          .map(
-                                            (r) => DropdownMenuItem(
-                                              value: r,
-                                              child: Text(r),
-                                            ),
-                                          )
-                                          .toList(),
-                                  onChanged:
-                                      (v) => setState(() => _regRole = v!),
                                 ),
                                 const SizedBox(height: 18),
                                 const Text(
@@ -711,7 +699,10 @@ Future<void> _showAddUserDialog(BuildContext context, UmkmStore store) async {
                           role: role,
                         );
                         Navigator.pop(dialogContext);
-                        showSnack(context, 'Pengguna berhasil ditambahkan');
+                        showSnack(
+                          context,
+                          'Akun $role dibuat. Pilih Ganti akun untuk masuk dengan username dan kata sandi akun tersebut.',
+                        );
                       } on FormatException catch (error) {
                         setDialogState(() => errorText = error.message);
                       }

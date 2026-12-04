@@ -3,12 +3,14 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'firebase_account_service.dart';
 import 'midtrans_payments.dart';
 import 'php_database.dart';
 export 'midtrans_payments.dart';
 
 class UserAccount {
   final String id, name, username, role, passwordHash;
+  final String? email;
   final DateTime createdAt;
 
   const UserAccount({
@@ -18,6 +20,7 @@ class UserAccount {
     required this.role,
     required this.passwordHash,
     required this.createdAt,
+    this.email,
   });
 
   static String hashPassword(String salt, String password) {
@@ -37,6 +40,16 @@ class UserAccount {
     'username': username,
     'role': role,
     'passwordHash': passwordHash,
+    if (email != null && email!.isNotEmpty) 'email': email,
+    'createdAt': createdAt.toIso8601String(),
+  };
+
+  Map<String, dynamic> toPublicJson() => {
+    'id': id,
+    'name': name,
+    'username': username,
+    'role': role,
+    if (email != null && email!.isNotEmpty) 'email': email,
     'createdAt': createdAt.toIso8601String(),
   };
 
@@ -45,11 +58,16 @@ class UserAccount {
     name: j['name'] as String,
     username: j['username'] as String,
     role: (j['role'] as String?) ?? 'Pemilik',
-    passwordHash: j['passwordHash'] as String,
+    passwordHash: j['passwordHash'] as String? ?? '',
     createdAt:
         DateTime.tryParse((j['createdAt'] as String?) ?? '') ?? DateTime.now(),
+    email: j['email'] as String?,
   );
 }
+
+final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+
+bool isValidEmailAddress(String email) => _emailPattern.hasMatch(email.trim());
 
 class BusinessProfile {
   final String businessName, ownerName, category, address, phone;
@@ -284,6 +302,7 @@ class UmkmStore extends ChangeNotifier {
   final bool _ownsDatabase;
   final MidtransPayments _payments;
   final bool _ownsPayments;
+  final OwnerCloudService? ownerCloud;
   String apiEndpoint = '';
   String _apiToken = '';
   bool isDemo = false;
@@ -296,6 +315,9 @@ class UmkmStore extends ChangeNotifier {
   String? storageError;
   bool loadFailed = false;
   Future<void> _pending = Future.value();
+  Future<void> _cloudPending = Future.value();
+  String? _cloudUid;
+  String? _cloudError;
   bool _disposed = false;
   bool _autoResetRunning = false;
   String? currentUserId;
@@ -316,6 +338,7 @@ class UmkmStore extends ChangeNotifier {
     DateTime Function()? clock,
     PhpDatabase? database,
     MidtransPayments? payments,
+    this.ownerCloud,
   }) : clock = clock ?? DateTime.now,
        _database = database ?? PhpDatabase(),
        _ownsDatabase = database == null,
@@ -411,6 +434,18 @@ class UmkmStore extends ChangeNotifier {
         ].join(' ');
       }
     }
+
+    final owner = currentUser;
+    final cloudUid = ownerCloud?.currentUserId;
+    if (owner?.role == 'Pemilik' &&
+        owner?.email != null &&
+        cloudUid != null &&
+        ownerCloud?.currentUserEmail == owner!.email!.toLowerCase()) {
+      _cloudUid = cloudUid;
+      if (apiEndpoint.isEmpty) {
+        await _syncCloudForOwner(cloudUid, email: owner.email!, password: null);
+      }
+    }
   }
 
   Future<void> _persistSession(String? userId) async {
@@ -423,36 +458,112 @@ class UmkmStore extends ChangeNotifier {
   }
 
   Future<UserAccount> login({
-    required String username,
+    required String identifier,
     required String password,
   }) async {
-    final normalized = username.trim().toLowerCase();
+    final normalized = identifier.trim().toLowerCase();
     if (normalized.isEmpty || password.isEmpty) {
-      throw const FormatException('Username dan kata sandi wajib diisi.');
+      throw const FormatException('Email/username dan kata sandi wajib diisi.');
     }
-    for (final user in users) {
-      if (user.username.toLowerCase() == normalized &&
-          user.verifyPassword(password)) {
-        currentUserId = user.id;
-        await _persistSession(user.id);
-        notifyListeners();
-        return user;
+    final localUser =
+        users
+            .where(
+              (user) =>
+                  user.username.toLowerCase() == normalized ||
+                  user.email?.toLowerCase() == normalized,
+            )
+            .firstOrNull;
+    if (localUser != null && localUser.verifyPassword(password)) {
+      if (localUser.role == 'Pemilik' &&
+          localUser.email != null &&
+          ownerCloud != null) {
+        try {
+          _cloudUid = await ownerCloud!.authenticateLegacyOwner(
+            localUser.email!,
+            password,
+          );
+          _setCloudError(null);
+          if (apiEndpoint.isEmpty) {
+            await _syncCloudForOwner(
+              _cloudUid!,
+              email: localUser.email!,
+              password: password,
+            );
+          }
+        } on OwnerCloudException catch (error) {
+          final cachedUid = ownerCloud!.currentUserId;
+          _cloudUid =
+              error.unavailable &&
+                      ownerCloud!.currentUserEmail ==
+                          localUser.email!.toLowerCase()
+                  ? cachedUid
+                  : null;
+          _setCloudError(
+            'Firebase tidak dapat memvalidasi akun. Login memakai kredensial '
+            'lokal; data lokal tetap dapat digunakan. '
+            'Periksa Firebase sebelum menyinkronkan. '
+            '${error.message}',
+          );
+        }
+      } else {
+        _cloudUid = null;
+        if (localUser.role != 'Pemilik') await ownerCloud?.signOut();
       }
+      currentUserId = localUser.id;
+      await _persistSession(localUser.id);
+      notifyListeners();
+      return currentUser ?? localUser;
     }
-    throw const FormatException('Username atau kata sandi tidak sesuai.');
+
+    if (localUser == null &&
+        ownerCloud != null &&
+        isValidEmailAddress(normalized)) {
+      final uid = await ownerCloud!.signInOwner(normalized, password);
+      _cloudUid = uid;
+      if (apiEndpoint.isEmpty) {
+        await _syncCloudForOwner(uid, email: normalized, password: password);
+      }
+      final owner =
+          users
+              .where(
+                (user) =>
+                    user.role == 'Pemilik' &&
+                    user.email?.toLowerCase() == normalized,
+              )
+              .firstOrNull;
+      if (owner == null) {
+        throw StateError(
+          'Akun Firebase berhasil masuk, tetapi data pemilik belum tersedia.',
+        );
+      }
+      currentUserId = owner.id;
+      await _persistSession(owner.id);
+      notifyListeners();
+      return owner;
+    }
+    throw const FormatException('Email/username atau kata sandi tidak sesuai.');
   }
 
   Future<UserAccount> registerAccount({
     required String name,
+    required String email,
     required String username,
     required String password,
-    String role = 'Pemilik',
     BusinessProfile? initialProfile,
   }) async {
     final cleanName = name.trim();
+    final cleanEmail = email.trim().toLowerCase();
     final cleanUsername = username.trim().toLowerCase();
+    if (users.isNotEmpty) {
+      throw const FormatException(
+        'Akun awal sudah dibuat. Akun tambahan dapat dibuat oleh Pemilik.',
+      );
+    }
     if (cleanName.isEmpty) {
       throw const FormatException('Nama lengkap wajib diisi.');
+    }
+    if (!isValidEmailAddress(cleanEmail)) {
+      throw const FormatException('Alamat email pemilik tidak valid.');
     }
     if (cleanUsername.length < 3 || cleanUsername.contains(' ')) {
       throw const FormatException(
@@ -462,18 +573,34 @@ class UmkmStore extends ChangeNotifier {
     if (password.length < 6) {
       throw const FormatException('Kata sandi minimal 6 karakter.');
     }
-    if (users.any((u) => u.username.toLowerCase() == cleanUsername)) {
-      throw const FormatException('Username sudah terdaftar.');
+    final duplicateUsername = users.any(
+      (user) => user.username.toLowerCase() == cleanUsername,
+    );
+    if (duplicateUsername) {
+      throw const FormatException('Username sudah digunakan.');
     }
-
+    if (ownerCloud != null) {
+      try {
+        _cloudUid = await ownerCloud!.createOwner(cleanEmail, password);
+      } on OwnerCloudException catch (error) {
+        if (!error.unavailable) rethrow;
+        _cloudUid = null;
+        _setCloudError(
+          'Firebase sedang tidak tersedia. Akun dibuat di perangkat ini; '
+          'masuk kembali saat koneksi tersedia untuk mengaitkan akun. '
+          '${error.message}',
+        );
+      }
+    }
     final salt = '${clock().microsecondsSinceEpoch}-${users.length}';
     final user = UserAccount(
       id: newId('USR'),
       name: cleanName,
       username: cleanUsername,
-      role: role,
+      role: 'Pemilik',
       passwordHash: UserAccount.hashPassword(salt, password),
       createdAt: clock(),
+      email: cleanEmail,
     );
     if (initialProfile != null && users.isEmpty) {
       profile = initialProfile;
@@ -488,6 +615,156 @@ class UmkmStore extends ChangeNotifier {
     _changed();
     return user;
   }
+
+  Future<void> _syncCloudForOwner(
+    String ownerId, {
+    required String email,
+    required String? password,
+  }) async {
+    final service = ownerCloud;
+    if (service == null || apiEndpoint.isNotEmpty) return;
+    try {
+      final remote = await service.readBusinessSnapshot(ownerId);
+      if (remote == null) {
+        _ensureCloudOwner(email, password);
+        await _persistSnapshot(jsonEncode(_snapshot()));
+        await service.writeBusinessSnapshot(
+          ownerId,
+          _cloudSnapshot(_snapshot()),
+        );
+      } else {
+        _applyCloudSnapshot(remote, email: email, password: password);
+        await _persistSnapshot(jsonEncode(_snapshot()));
+        await service.writeBusinessSnapshot(
+          ownerId,
+          _cloudSnapshot(_snapshot()),
+        );
+      }
+      _setCloudError(null);
+    } catch (error) {
+      _setCloudError(
+        'Firebase belum dapat disinkronkan; data lokal tetap digunakan. '
+        '$error',
+      );
+      if (users.isEmpty) {
+        _ensureCloudOwner(email, password);
+        await _persistSnapshot(jsonEncode(_snapshot()));
+      }
+    }
+  }
+
+  void _setCloudError(String? error) {
+    final previous = _cloudError;
+    if (previous != null) {
+      storageError =
+          storageError
+              ?.replaceAll(previous, '')
+              .replaceAll(RegExp(r'\s{2,}'), ' ')
+              .trim();
+      if (storageError?.isEmpty ?? false) storageError = null;
+    }
+    _cloudError = error;
+    if (error != null) {
+      storageError = [if (storageError != null) storageError!, error].join(' ');
+    }
+  }
+
+  void reportFirebaseStartupError(String error) {
+    _setCloudError(
+      'Firebase tidak dapat dimulai; aplikasi tetap memakai data lokal. '
+      '$error',
+    );
+    notifyListeners();
+  }
+
+  void _ensureCloudOwner(String email, String? password) {
+    final existingIndex = users.indexWhere(
+      (user) =>
+          user.role == 'Pemilik' &&
+          user.email?.toLowerCase() == email.toLowerCase(),
+    );
+    final existing = existingIndex < 0 ? null : users[existingIndex];
+    final usernameFromEmail = email.split('@').first;
+    final username =
+        usernameFromEmail.length >= 3 ? usernameFromEmail : 'pemilik';
+    final name =
+        profile.ownerName.trim().isNotEmpty
+            ? profile.ownerName.trim()
+            : usernameFromEmail;
+    final passwordHash =
+        password == null
+            ? existing?.passwordHash ?? ''
+            : UserAccount.hashPassword(
+              '${clock().microsecondsSinceEpoch}-${users.length}',
+              password,
+            );
+    final owner = UserAccount(
+      id: existing?.id ?? newId('USR'),
+      name: existing?.name ?? name,
+      username: existing?.username ?? username,
+      role: 'Pemilik',
+      passwordHash: passwordHash,
+      createdAt: existing?.createdAt ?? clock(),
+      email: email.toLowerCase(),
+    );
+    if (existingIndex < 0) {
+      users.add(owner);
+    } else {
+      users[existingIndex] = owner;
+    }
+  }
+
+  void _applyCloudSnapshot(
+    Map<String, dynamic> remote, {
+    required String email,
+    required String? password,
+  }) {
+    final localUsers = List<UserAccount>.of(users);
+    final remoteUsers = remote['users'];
+    final mergedUsers = <Map<String, dynamic>>[];
+    final includedIds = <String>{};
+    if (remoteUsers is List) {
+      for (final value in remoteUsers) {
+        if (value is! Map<String, dynamic>) continue;
+        final id = value['id'] as String?;
+        final userEmail = value['email'] as String?;
+        final username = value['username'] as String?;
+        final existing =
+            localUsers.where((user) {
+              return (id != null && user.id == id) ||
+                  (userEmail != null &&
+                      user.role == (value['role'] as String? ?? 'Pemilik') &&
+                      user.email?.toLowerCase() == userEmail.toLowerCase()) ||
+                  (username != null && user.username == username);
+            }).firstOrNull;
+        mergedUsers.add({
+          ...value,
+          'passwordHash': existing?.passwordHash ?? '',
+        });
+        if (id != null) includedIds.add(id);
+      }
+    }
+    for (final user in localUsers) {
+      if (!includedIds.contains(user.id)) {
+        mergedUsers.add(user.toJson());
+      }
+    }
+    _applySnapshot({...remote, 'users': mergedUsers});
+    _ensureCloudOwner(email, password);
+  }
+
+  Map<String, dynamic> _cloudSnapshot(Map<String, dynamic> snapshot) => {
+    ...snapshot,
+    'users':
+        (snapshot['users'] as List<dynamic>)
+            .map(
+              (value) =>
+                  UserAccount.fromJson(
+                    value as Map<String, dynamic>,
+                  ).toPublicJson(),
+            )
+            .toList(),
+  };
 
   void addStaffUser({
     required String name,
@@ -508,7 +785,11 @@ class UmkmStore extends ChangeNotifier {
     if (password.length < 6) {
       throw const FormatException('Kata sandi minimal 6 karakter.');
     }
-    if (users.any((u) => u.username.toLowerCase() == cleanUsername)) {
+    if (users.any(
+      (u) =>
+          u.username.toLowerCase() == cleanUsername ||
+          u.email?.toLowerCase() == cleanUsername,
+    )) {
       throw const FormatException('Username sudah digunakan.');
     }
     final salt = '${clock().microsecondsSinceEpoch}-${users.length}';
@@ -537,8 +818,13 @@ class UmkmStore extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    final wasOwner = currentUser?.role == 'Pemilik';
     currentUserId = null;
     await _persistSession(null);
+    if (wasOwner) {
+      await ownerCloud?.signOut();
+      _cloudUid = null;
+    }
     notifyListeners();
   }
 
@@ -832,11 +1118,34 @@ class UmkmStore extends ChangeNotifier {
           remoteError = 'Gagal menyimpan ke database PHP: $error';
         }
       }
+      if (_cloudUid != null && ownerCloud != null && apiEndpoint.isEmpty) {
+        _queueCloudWrite(_cloudUid!, snapshot);
+      }
       storageError = [
         if (localError != null) localError,
         if (remoteError != null) remoteError,
+        if (_cloudError != null) _cloudError!,
       ].join(' ');
       if (storageError!.isEmpty) storageError = null;
+      if (!_disposed) notifyListeners();
+    });
+  }
+
+  void _queueCloudWrite(String ownerId, String snapshot) {
+    final service = ownerCloud;
+    if (service == null) return;
+    final data = jsonDecode(snapshot) as Map<String, dynamic>;
+    final publicData = _cloudSnapshot(data);
+    _cloudPending = _cloudPending.then((_) async {
+      try {
+        await service.writeBusinessSnapshot(ownerId, publicData);
+        _setCloudError(null);
+      } catch (error) {
+        _setCloudError(
+          'Gagal menyimpan data ke Firebase. Data lokal tetap tersimpan. '
+          '$error',
+        );
+      }
       if (!_disposed) notifyListeners();
     });
   }

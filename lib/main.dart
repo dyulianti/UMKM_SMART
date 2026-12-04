@@ -1,14 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'data/file_saver.dart';
+import 'data/firebase_account_service.dart';
 import 'data/spreadsheet_export.dart';
 import 'data/store.dart';
 export 'data/spreadsheet_export.dart';
+export 'data/firebase_account_service.dart';
 export 'data/store.dart';
 
 part 'ui/auth.dart';
@@ -29,7 +33,7 @@ const _line = Color(0xFFE4ECE6);
 const _orange = Color(0xFFB77928);
 const _red = Color(0xFFBD5550);
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
@@ -39,7 +43,23 @@ void main() {
       systemNavigationBarIconBrightness: Brightness.dark,
     ),
   );
-  runApp(const UmkmSmartAssistant());
+  OwnerCloudService? ownerCloud;
+  String? firebaseStartupError;
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    try {
+      await Firebase.initializeApp();
+      ownerCloud = FirebaseOwnerCloudService();
+    } catch (error, stackTrace) {
+      debugPrint('Firebase initialization failed: $error\n$stackTrace');
+      firebaseStartupError = error.toString();
+    }
+  }
+  runApp(
+    UmkmSmartAssistant(
+      ownerCloud: ownerCloud,
+      firebaseStartupError: firebaseStartupError,
+    ),
+  );
 }
 
 ThemeData appTheme() => ThemeData(
@@ -131,14 +151,22 @@ ThemeData appTheme() => ThemeData(
 
 class UmkmSmartAssistant extends StatefulWidget {
   final UmkmStore? store;
-  const UmkmSmartAssistant({super.key, this.store});
+  final OwnerCloudService? ownerCloud;
+  final String? firebaseStartupError;
+  const UmkmSmartAssistant({
+    super.key,
+    this.store,
+    this.ownerCloud,
+    this.firebaseStartupError,
+  });
   @override
   State<UmkmSmartAssistant> createState() => _UmkmSmartAssistantState();
 }
 
 class _UmkmSmartAssistantState extends State<UmkmSmartAssistant>
     with WidgetsBindingObserver {
-  late final UmkmStore store = widget.store ?? UmkmStore();
+  late final UmkmStore store =
+      widget.store ?? UmkmStore(ownerCloud: widget.ownerCloud);
   bool loading = true;
   @override
   void initState() {
@@ -149,6 +177,9 @@ class _UmkmSmartAssistantState extends State<UmkmSmartAssistant>
 
   Future<void> _load() async {
     if (widget.store == null) await store.load();
+    if (widget.firebaseStartupError != null) {
+      store.reportFirebaseStartupError(widget.firebaseStartupError!);
+    }
     if (!store.loadFailed) await _runScheduledReset();
     if (mounted) setState(() => loading = false);
   }
@@ -196,8 +227,7 @@ class _UmkmSmartAssistantState extends State<UmkmSmartAssistant>
                           title: 'Data lokal belum bisa dibuka',
                           message: [
                             'Data sebelumnya tetap disimpan dan tidak diubah.',
-                            if (store.storageError != null)
-                              store.storageError!,
+                            if (store.storageError != null) store.storageError!,
                             'Periksa rincian error, lalu coba baca kembali.',
                           ].join('\n\n'),
                           action: FilledButton(
@@ -456,13 +486,13 @@ class _MainShellState extends State<MainShell> {
                                       context,
                                       UserManagementScreen(store: widget.store),
                                     );
-                                  } else if (action == 'logout') {
+                                  } else if (action == 'switchAccount') {
                                     if (await confirm(
                                       context,
-                                      title: 'Keluar dari akun?',
+                                      title: 'Ganti akun?',
                                       message:
-                                          'Anda perlu masuk kembali untuk mengakses aplikasi.',
-                                      button: 'Keluar',
+                                          'Sesi saat ini akan ditutup. Setelahnya, masuk dengan username dan kata sandi akun karyawan.',
+                                      button: 'Ganti akun',
                                     )) {
                                       await widget.store.logout();
                                     }
@@ -506,11 +536,8 @@ class _MainShellState extends State<MainShell> {
                                       child: Text('Kelola pengguna'),
                                     ),
                                     const PopupMenuItem(
-                                      value: 'logout',
-                                      child: Text(
-                                        'Keluar akun',
-                                        style: TextStyle(color: _red),
-                                      ),
+                                      value: 'switchAccount',
+                                      child: Text('Ganti akun'),
                                     ),
                                   ];
                                 },

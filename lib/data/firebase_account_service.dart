@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -43,6 +44,18 @@ class FirebaseOwnerCloudService implements OwnerCloudService {
 
   static const _maxChunkRunes = 150000;
   static const _maxChunks = 500;
+  static const _networkTimeout = Duration(seconds: 15);
+
+  Future<T> _online<T>(Future<T> operation) => operation.timeout(
+    _networkTimeout,
+    onTimeout:
+        () =>
+            throw const OwnerCloudException(
+              'Firebase tidak merespons. Data lokal tetap tersedia; coba lagi saat online.',
+              unavailable: true,
+              code: 'timeout',
+            ),
+  );
 
   @override
   String? get currentUserId => auth.currentUser?.uid;
@@ -53,9 +66,8 @@ class FirebaseOwnerCloudService implements OwnerCloudService {
   @override
   Future<String> createOwner(String email, String password) async {
     try {
-      final credential = await auth.createUserWithEmailAndPassword(
-        email: email,
-        password: password,
+      final credential = await _online(
+        auth.createUserWithEmailAndPassword(email: email, password: password),
       );
       return credential.user!.uid;
     } on FirebaseAuthException catch (error) {
@@ -76,9 +88,8 @@ class FirebaseOwnerCloudService implements OwnerCloudService {
   @override
   Future<String> signInOwner(String email, String password) async {
     try {
-      final credential = await auth.signInWithEmailAndPassword(
-        email: email,
-        password: password,
+      final credential = await _online(
+        auth.signInWithEmailAndPassword(email: email, password: password),
       );
       return credential.user!.uid;
     } on FirebaseAuthException catch (error) {
@@ -106,8 +117,11 @@ class FirebaseOwnerCloudService implements OwnerCloudService {
           'Email atau kata sandi Firebase tidak sesuai.',
         );
       case 'operation-not-allowed':
+      case 'configuration-not-found':
         return const OwnerCloudException(
           'Aktifkan metode masuk Email/Password di Firebase Authentication.',
+          unavailable: true,
+          code: 'auth-not-configured',
         );
       case 'network-request-failed':
       case 'timeout':
@@ -127,10 +141,16 @@ class FirebaseOwnerCloudService implements OwnerCloudService {
       firestore.collection('businesses').doc(ownerId);
 
   @override
-  Future<Map<String, dynamic>?> readBusinessSnapshot(String ownerId) async {
+  Future<Map<String, dynamic>?> readBusinessSnapshot(String ownerId) =>
+      _online(_readBusinessSnapshot(ownerId));
+
+  Future<Map<String, dynamic>?> _readBusinessSnapshot(String ownerId) async {
     try {
       final document = _businessDocument(ownerId);
-      final metadata = await document.get();
+      // An offline cache miss is not proof that the remote business is empty.
+      final metadata = await document.get(
+        const GetOptions(source: Source.server),
+      );
       if (!metadata.exists) return null;
 
       final generation = metadata.data()?['generation'] as String?;
@@ -145,7 +165,9 @@ class FirebaseOwnerCloudService implements OwnerCloudService {
       final chunks = document.collection('snapshotChunks');
       final contents = <String>[];
       for (var index = 0; index < chunkCount; index++) {
-        final chunk = await chunks.doc('$generation-$index').get();
+        final chunk = await chunks
+            .doc('$generation-$index')
+            .get(const GetOptions(source: Source.server));
         final content = chunk.data()?['content'];
         if (!chunk.exists || content is! String) {
           throw StateError('Snapshot Firebase tidak lengkap.');
@@ -171,7 +193,9 @@ class FirebaseOwnerCloudService implements OwnerCloudService {
     try {
       final document = _businessDocument(ownerId);
       final chunks = document.collection('snapshotChunks');
-      final previousMetadata = await document.get();
+      final previousMetadata = await _online(
+        document.get(const GetOptions(source: Source.server)),
+      );
       final previousGeneration =
           previousMetadata.data()?['generation'] as String?;
       final content = jsonEncode(snapshot);
@@ -185,30 +209,35 @@ class FirebaseOwnerCloudService implements OwnerCloudService {
 
       final generation = DateTime.now().microsecondsSinceEpoch.toString();
       for (var index = 0; index < parts.length; index++) {
-        await chunks.doc('$generation-$index').set({
-          'generation': generation,
-          'index': index,
-          'content': parts[index],
-        });
+        await _online(
+          chunks.doc('$generation-$index').set({
+            'generation': generation,
+            'index': index,
+            'content': parts[index],
+          }),
+        );
       }
-      await document.set({
-        'formatVersion': 1,
-        'generation': generation,
-        'chunkCount': parts.length,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
+      await _online(
+        document.set({
+          'formatVersion': 1,
+          'generation': generation,
+          'chunkCount': parts.length,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }),
+      );
 
       if (previousGeneration != null && previousGeneration != generation) {
-        final previousChunks =
-            await chunks
-                .where('generation', isEqualTo: previousGeneration)
-                .get();
+        final previousChunks = await _online(
+          chunks
+              .where('generation', isEqualTo: previousGeneration)
+              .get(const GetOptions(source: Source.server)),
+        );
         for (var start = 0; start < previousChunks.docs.length; start += 450) {
           final batch = firestore.batch();
           for (final stale in previousChunks.docs.skip(start).take(450)) {
             batch.delete(stale.reference);
           }
-          await batch.commit();
+          await _online(batch.commit());
         }
       }
     } on FirebaseException catch (error) {

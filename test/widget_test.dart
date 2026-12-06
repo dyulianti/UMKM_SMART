@@ -85,6 +85,9 @@ void main() {
   testWidgets('a multi-product sale updates inventory and opens the receipt', (
     tester,
   ) async {
+    store.setQrisImage(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0ioAAAAASUVORK5CYII=',
+    );
     await openApp(tester);
     final stock = store.productById('p1')!.stock;
     final originalSales = store.sales.length;
@@ -110,32 +113,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('online payment requires a connected PHP backend', (
-    tester,
-  ) async {
-    await openApp(tester);
-    final originalSales = store.sales.length;
-    await tester.ensureVisible(find.text('Penjualan').first);
-    await tester.tap(find.text('Penjualan').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('add-p1')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Tinjau pesanan'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Transfer BNI'));
-    await tester.ensureVisible(find.byKey(const ValueKey('confirm-sale')));
-    await tester.tap(find.byKey(const ValueKey('confirm-sale')));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Database PHP belum tersambung'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('connect-payment-database')),
-      findsOneWidget,
-    );
-    expect(store.sales.length, originalSales);
-    expect(tester.takeException(), isNull);
-  });
-
   testWidgets('QRIS checkout displays upload option and removes transfer', (
     tester,
   ) async {
@@ -152,6 +129,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Transfer'), findsNothing);
+    expect(find.text('Transfer BNI'), findsNothing);
+    expect(find.byType(ChoiceChip), findsNWidgets(2));
 
     await tester.tap(find.widgetWithText(ChoiceChip, 'QRIS'));
     await tester.pumpAndSettle();
@@ -175,11 +154,15 @@ void main() {
       MaterialApp(theme: appTheme(), home: MarketingScreen(store: store)),
     );
     await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byType(DropdownButtonFormField<String>).first,
+    );
     await tester.tap(find.byType(DropdownButtonFormField<String>).first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Brownies Cokelat').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Buat ide konten'));
+    await tester.ensureVisible(find.byKey(const ValueKey('promo-generate')));
+    await tester.tap(find.byKey(const ValueKey('promo-generate')));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('promo-caption')), findsOneWidget);
@@ -234,7 +217,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
+      expect(tester.takeException(), isNull, reason: 'Tab: $label');
     }
     tester.view.physicalSize = const Size(1280, 700);
     await tester.pumpAndSettle();

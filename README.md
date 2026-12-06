@@ -1,6 +1,12 @@
 # UMKM assistant
 
-UMKM Smart Assistant dengan desain Material 3, warna hijau hutan dan lime,
+Versi 2.0.3 memakai ikon toko dengan panah pertumbuhan. Setelah mendaftar atau
+masuk, sesi tersimpan di perangkat dan dipulihkan saat aplikasi dibuka ulang.
+Kata sandi asli tidak disimpan dalam snapshot lokal. Pilih Ganti akun untuk
+mengakhiri sesi; menghapus data aplikasi juga menghapus sesi lokal. Nama paket
+Android dan kunci penyimpanan tetap sama agar pembaruan APK mempertahankan data.
+
+Asisten UMKM dengan desain Material 3, warna hijau hutan dan lime,
 serta tata letak adaptif untuk ponsel dan layar lebar. Mendukung Android dan web.
 
 ## Menjalankan
@@ -46,7 +52,46 @@ disimpan di perangkat agar aplikasi tetap membuka akun setelah dimulai ulang.
 Kata sandi mentah tidak disimpan; aplikasi menyimpan hash lokal, sedangkan akun
 Pemilik juga dapat memakai Firebase Authentication.
 
-## Firebase Authentication dan Firestore (Android)
+## Firebase Authentication dan Firestore (Android dan web)
+
+Versi web memakai registrasi Firebase web tersendiri dalam project yang sama
+dengan Android. Untuk menghubungkan akun lokal lama, buka versi terbaru pada
+browser, alamat, dan port tempat akun dibuat, lalu keluar dan masuk kembali
+dengan email serta kata sandi akun tersebut. Login lokal yang berhasil akan
+mencoba mendaftarkan akun ke Firebase dan menyinkronkan data jika backend
+PHP/MySQL tidak sedang digunakan. Pastikan tidak ada peringatan Firebase
+sebelum mencoba login dengan email yang sama di Android. Jangan menghapus
+penyimpanan browser sebelum akun dan data berhasil tersinkron.
+
+Konfigurasi Android di `lib/firebase_options.dart` dan
+`android/app/google-services.json` menunjuk project `umkm-smart-be572` dengan
+package `com.example.umkm_smart_assistant`. `.firebaserc` memilih project yang
+sama untuk Firebase CLI. Konfigurasi ini tidak mengaktifkan layanan di Console
+secara otomatis.
+
+Di Firebase Console, buka project tersebut lalu:
+
+1. **Authentication → Sign-in method → Email/Password**: aktifkan Email/Password.
+2. **Firestore Database → Create database**: buat database `(default)` jika belum
+   tersedia, pilih lokasi yang sesuai (misalnya Jakarta `asia-southeast2`).
+3. Di tab **Rules**, terapkan isi `firestore.rules`; jangan membuka akses publik.
+4. Uji pendaftaran pemilik, simpan produk, tutup dan buka kembali aplikasi,
+   lalu periksa dokumen `businesses/{uid}` beserta `snapshotChunks`.
+
+Jika Authentication belum disiapkan atau jaringan tidak tersedia, pendaftaran
+tetap dapat menyimpan akun lokal dengan pesan peringatan. Masuk kembali saat
+layanan tersedia untuk mengaitkan akun. Pembacaan Firestore harus dikonfirmasi
+server agar cache kosong saat offline tidak dianggap sebagai database kosong.
+Operasi jaringan dibatasi waktu tunggunya.
+
+Pesan **Data lokal belum bisa dibuka** berbeda dari kesalahan Firebase: snapshot
+perangkat atau plugin penyimpanannya gagal dibaca. APK 2.0.1 menerima angka lama
+yang tersimpan sebagai string atau angka desimal tanpa pecahan. Data yang benar-benar
+tidak valid tetap dipertahankan dan penulisan ulang diblokir. Gunakan **Coba kembali**
+terlebih dahulu. **Cadangkan & mulai ulang** hanya dilakukan setelah konfirmasi;
+data asli disalin ke kunci cadangan lokal sebelum aplikasi dimulai kosong. Cadangan
+belum memiliki fitur impor otomatis. Jangan uninstall atau hapus data aplikasi
+jika masih memerlukan data lama.
 
 Konfigurasi Android berada di `android/app/google-services.json` dan harus
 berasal dari project Firebase yang sama dengan aplikasi

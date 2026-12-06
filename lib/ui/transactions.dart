@@ -54,15 +54,6 @@ class _TransactionScreenState extends State<TransactionScreen> {
           ),
           Align(
             alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              onPressed: () => go(context, PaymentHistoryScreen(store: store)),
-              icon: const Icon(Icons.history_rounded, size: 18),
-              label: const Text('Riwayat pembayaran online'),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Align(
-            alignment: Alignment.centerLeft,
             child: PeriodPicker(
               value: period,
               onChanged: (v) => setState(() => period = v),
@@ -572,41 +563,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
     setState(() => submitting = true);
-    if (payment == 'Transfer BNI') {
-      try {
-        final order = await widget.store.createPayment(
-          items:
-              widget.cart.entries
-                  .map(
-                    (entry) => {
-                      'productId': entry.key,
-                      'quantity': entry.value,
-                    },
-                  )
-                  .toList(),
-        );
-        if (!mounted) return;
-        final sale = await Navigator.push<Sale>(
-          context,
-          MaterialPageRoute(
-            builder:
-                (_) => PaymentStatusScreen(store: widget.store, order: order),
-          ),
-        );
-        if (sale != null && mounted) Navigator.pop(context, sale);
-      } catch (error) {
-        if (!mounted) return;
-        final message =
-            error is FormatException
-                ? error.message
-                : 'Pembayaran tidak dapat dibuat: $error';
-        showSnack(context, message);
-      } finally {
-        if (mounted) setState(() => submitting = false);
-      }
-      return;
-    }
-
     final sale = widget.store.checkout(widget.cart, payment);
     if (sale == null) {
       setState(() => submitting = false);
@@ -689,9 +645,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            payment == 'Transfer BNI'
-                ? 'Transfer BNI Virtual Account diproses dan diverifikasi otomatis oleh Midtrans.'
-                : payment == 'QRIS'
+            payment == 'QRIS'
                 ? 'Tampilkan kode QRIS kepada pelanggan, lalu konfirmasi setelah pembayaran diterima.'
                 : 'Pilih setelah pembayaran diterima dari pelanggan.',
             style: TextStyle(fontSize: 12, color: _muted),
@@ -701,15 +655,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             spacing: 10,
             runSpacing: 10,
             children: [
-              for (final method in ['Tunai', 'QRIS', 'Transfer BNI'])
+              for (final method in ['Tunai', 'QRIS'])
                 ChoiceChip(
                   showCheckmark: false,
                   avatar: Icon(
                     method == 'Tunai'
                         ? Icons.payments_outlined
-                        : method == 'QRIS'
-                        ? Icons.qr_code_rounded
-                        : Icons.account_balance_wallet_outlined,
+                        : Icons.qr_code_rounded,
                     size: 18,
                     color: payment == method ? _lime : _muted,
                   ),
@@ -776,55 +728,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               ),
             ),
           ],
-          if (payment == 'Transfer BNI' &&
-              widget.store.apiEndpoint.trim().isEmpty) ...[
-            const SizedBox(height: 18),
-            Panel(
-              color: const Color(0xFFFFF4E4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Database PHP belum tersambung',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Sambungkan database PHP dan konfigurasi payment.php serta Midtrans di tab Usaha untuk mengaktifkan pembayaran online.',
-                    style: TextStyle(fontSize: 12, color: _muted),
-                  ),
-                  const SizedBox(height: 10),
-                  TextButton.icon(
-                    key: const ValueKey('connect-payment-database'),
-                    onPressed: () async {
-                      await Navigator.push<void>(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => SettingsScreen(store: widget.store),
-                        ),
-                      );
-                      if (mounted) setState(() {});
-                    },
-                    icon: const Icon(Icons.settings_rounded, size: 18),
-                    label: const Text('Atur koneksi di tab Usaha'),
-                  ),
-                ],
-              ),
-            ),
-          ],
           const SizedBox(height: 28),
           FilledButton.icon(
             key: const ValueKey('confirm-sale'),
             onPressed: submitting ? null : _submit,
-            icon: Icon(
-              payment == 'Transfer BNI'
-                  ? Icons.open_in_new_rounded
-                  : Icons.check_rounded,
-            ),
+            icon: const Icon(Icons.check_rounded),
             label: Text(
-              payment == 'Transfer BNI'
-                  ? 'Lanjutkan ke BNI Virtual Account'
-                  : payment == 'QRIS'
+              payment == 'QRIS'
                   ? 'Konfirmasi pembayaran · Simpan'
                   : 'Pembayaran diterima · Simpan',
             ),
@@ -832,9 +742,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           const SizedBox(height: 14),
           Center(
             child: Text(
-              payment == 'Transfer BNI'
-                  ? 'Pembayaran BNI Virtual Account diproses oleh Midtrans.'
-                  : 'Pastikan pembayaran sudah diterima sebelum mengonfirmasi.',
+              'Pastikan pembayaran sudah diterima sebelum mengonfirmasi.',
               style: const TextStyle(color: _muted, fontSize: 11),
               textAlign: TextAlign.center,
             ),
@@ -843,265 +751,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       ),
     );
   }
-}
-
-class PaymentStatusScreen extends StatefulWidget {
-  final UmkmStore store;
-  final MidtransOrder order;
-
-  const PaymentStatusScreen({
-    super.key,
-    required this.store,
-    required this.order,
-  });
-
-  @override
-  State<PaymentStatusScreen> createState() => _PaymentStatusScreenState();
-}
-
-class _PaymentStatusScreenState extends State<PaymentStatusScreen> {
-  bool checking = false;
-  String? error;
-  PaymentRecord? payment;
-
-  Future<void> _checkStatus() async {
-    setState(() {
-      checking = true;
-      error = null;
-    });
-    try {
-      final result = await widget.store.paymentStatus(widget.order.orderId);
-      if (result.status == 'settlement') {
-        await widget.store.refreshRemoteSnapshot();
-        final sale = widget.store.sales
-            .where((entry) => entry.id == widget.order.orderId)
-            .fold<Sale?>(null, (found, entry) => found ?? entry);
-        if (sale != null && mounted) {
-          Navigator.pop(context, sale);
-          return;
-        }
-      }
-      if (mounted) setState(() => payment = result);
-    } catch (exception) {
-      if (mounted) setState(() => error = '$exception');
-    } finally {
-      if (mounted) setState(() => checking = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Pembayaran online')),
-    body: PageBody(
-      maxWidth: 560,
-      children: [
-        const PageHeading(
-          eyebrow: 'Bank · DANA · QRIS',
-          title: 'Selesaikan pembayaran',
-          subtitle:
-              'Halaman pembayaran aman disediakan Midtrans. Penjualan dan stok diperbarui setelah pembayaran terverifikasi.',
-        ),
-        Panel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                widget.order.orderId,
-                style: const TextStyle(
-                  color: _muted,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                payment == null
-                    ? 'Status: menunggu pembayaran'
-                    : 'Status: ${_paymentStatusLabel(payment!.status)}',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              if (error != null) ...[
-                const SizedBox(height: 10),
-                Text(error!, style: const TextStyle(color: _red)),
-              ],
-              const SizedBox(height: 20),
-              FilledButton.icon(
-                onPressed: () async {
-                  final opened = await launchUrl(
-                    widget.order.redirectUrl,
-                    mode: LaunchMode.externalApplication,
-                  );
-                  if (!opened && context.mounted) {
-                    showSnack(
-                      context,
-                      'Halaman pembayaran tidak dapat dibuka.',
-                    );
-                  }
-                },
-                icon: const Icon(Icons.open_in_new_rounded),
-                label: const Text('Buka halaman pembayaran'),
-              ),
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                onPressed: checking ? null : _checkStatus,
-                icon:
-                    checking
-                        ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                        : const Icon(Icons.refresh_rounded),
-                label: const Text('Periksa status pembayaran'),
-              ),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-String _paymentStatusLabel(String status) => switch (status) {
-  'settlement' => 'Berhasil',
-  'pending' => 'Menunggu pembayaran',
-  'expire' => 'Kedaluwarsa',
-  'cancel' => 'Dibatalkan',
-  'deny' => 'Ditolak',
-  'failed' => 'Gagal',
-  'processing' => 'Diproses',
-  _ => status,
-};
-
-String _paymentTypeLabel(String paymentType) => switch (paymentType) {
-  'bni_va' => 'BNI Virtual Account',
-  '' => 'Metode belum dipilih',
-  _ => paymentType,
-};
-
-class PaymentHistoryScreen extends StatefulWidget {
-  final UmkmStore store;
-
-  const PaymentHistoryScreen({super.key, required this.store});
-
-  @override
-  State<PaymentHistoryScreen> createState() => _PaymentHistoryScreenState();
-}
-
-class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
-  late Future<List<PaymentRecord>> history = widget.store.paymentHistory();
-
-  void _reload() => setState(() => history = widget.store.paymentHistory());
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Riwayat pembayaran'),
-      actions: [
-        IconButton(
-          tooltip: 'Muat ulang',
-          onPressed: _reload,
-          icon: const Icon(Icons.refresh_rounded),
-        ),
-      ],
-    ),
-    body: PageBody(
-      maxWidth: 720,
-      children: [
-        const PageHeading(
-          eyebrow: 'Midtrans',
-          title: 'Semua pembayaran online.',
-          subtitle:
-              'Status diperbarui dari server pembayaran; transaksi manual tidak termasuk.',
-        ),
-        FutureBuilder<List<PaymentRecord>>(
-          future: history,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(32),
-                  child: CircularProgressIndicator(),
-                ),
-              );
-            }
-            if (snapshot.hasError) {
-              return Panel(
-                child: EmptyView(
-                  icon: Icons.cloud_off_outlined,
-                  title: 'Riwayat belum tersedia',
-                  message:
-                      'Sambungkan database PHP dan siapkan payment.php serta konfigurasi Midtrans. ${snapshot.error}',
-                ),
-              );
-            }
-            final records = snapshot.data ?? const <PaymentRecord>[];
-            if (records.isEmpty) {
-              return const Panel(
-                child: EmptyView(
-                  icon: Icons.receipt_long_outlined,
-                  title: 'Belum ada pembayaran online',
-                  message:
-                      'Pembayaran bank, DANA, dan QRIS Midtrans akan tercatat di sini.',
-                ),
-              );
-            }
-            return Panel(
-              child: Column(
-                children: [
-                  for (final record in records)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const CircleAvatar(
-                        backgroundColor: Color(0xFFEEF4E9),
-                        child: Icon(
-                          Icons.account_balance_wallet_outlined,
-                          color: _green,
-                        ),
-                      ),
-                      title: Text(
-                        record.orderId,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      subtitle: Text(
-                        '${formatDate(record.createdAt)} · ${_paymentTypeLabel(record.paymentType)}',
-                        style: const TextStyle(fontSize: 11, color: _muted),
-                      ),
-                      trailing: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            rupiah(record.amount),
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Text(
-                            _paymentStatusLabel(record.status),
-                            style: TextStyle(
-                              fontSize: 10,
-                              color:
-                                  record.status == 'settlement'
-                                      ? _green
-                                      : _orange,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            );
-          },
-        ),
-      ],
-    ),
-  );
 }
 
 String receiptText(UmkmStore store, Sale sale) =>

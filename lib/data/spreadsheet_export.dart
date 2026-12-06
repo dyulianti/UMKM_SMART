@@ -227,7 +227,7 @@ String buildReportCsv(UmkmStore store, BusinessPeriod period) {
   final data = analytics.summary;
   final now = store.clock();
   final rows = <List<String>>[
-    ['Laporan Ruang Usaha', store.profile.businessName],
+    ['Laporan UMKM assistant', store.profile.businessName],
     ['Pemilik', store.profile.ownerName],
     [
       'Periode',

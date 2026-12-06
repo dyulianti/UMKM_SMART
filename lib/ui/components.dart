@@ -448,8 +448,7 @@ class ProductArt extends StatelessWidget {
   static Uint8List? decodePhoto(String? photo) {
     if (photo == null || photo.isEmpty) return null;
     try {
-      final clean =
-          photo.contains(',') ? photo.split(',').last : photo;
+      final clean = photo.contains(',') ? photo.split(',').last : photo;
       return base64Decode(clean);
     } catch (_) {
       return null;

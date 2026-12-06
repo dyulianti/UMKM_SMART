@@ -11,6 +11,7 @@ import 'data/file_saver.dart';
 import 'data/firebase_account_service.dart';
 import 'data/spreadsheet_export.dart';
 import 'data/store.dart';
+import 'firebase_options.dart';
 export 'data/spreadsheet_export.dart';
 export 'data/firebase_account_service.dart';
 export 'data/store.dart';
@@ -45,9 +46,14 @@ Future<void> main() async {
   );
   OwnerCloudService? ownerCloud;
   String? firebaseStartupError;
-  if (defaultTargetPlatform == TargetPlatform.android) {
+  if (kIsWeb || defaultTargetPlatform == TargetPlatform.android) {
     try {
-      await Firebase.initializeApp();
+      await Firebase.initializeApp(
+        options:
+            kIsWeb
+                ? DefaultFirebaseOptions.web
+                : DefaultFirebaseOptions.android,
+      ).timeout(const Duration(seconds: 15));
       ownerCloud = FirebaseOwnerCloudService();
     } catch (error, stackTrace) {
       debugPrint('Firebase initialization failed: $error\n$stackTrace');
@@ -194,7 +200,7 @@ class _UmkmSmartAssistantState extends State<UmkmSmartAssistant>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !loading) {
+    if (state == AppLifecycleState.resumed && !loading && !store.loadFailed) {
       _runScheduledReset();
     }
   }
@@ -225,17 +231,53 @@ class _UmkmSmartAssistantState extends State<UmkmSmartAssistant>
                         child: EmptyView(
                           icon: Icons.folder_off_outlined,
                           title: 'Data lokal belum bisa dibuka',
-                          message: [
-                            'Data sebelumnya tetap disimpan dan tidak diubah.',
-                            if (store.storageError != null) store.storageError!,
-                            'Periksa rincian error, lalu coba baca kembali.',
-                          ].join('\n\n'),
-                          action: FilledButton(
-                            onPressed: () {
-                              setState(() => loading = true);
-                              _load();
-                            },
-                            child: const Text('Coba kembali'),
+                          message:
+                              store.storageError ??
+                              'Data sebelumnya tetap disimpan.',
+                          action: Builder(
+                            builder:
+                                (recoveryContext) => Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    FilledButton(
+                                      onPressed: () async {
+                                        setState(() => loading = true);
+                                        await store.load();
+                                        if (mounted) {
+                                          setState(() => loading = false);
+                                        }
+                                      },
+                                      child: const Text('Coba kembali'),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    TextButton(
+                                      onPressed: () async {
+                                        final accepted = await confirm(
+                                          recoveryContext,
+                                          title: 'Cadangkan dan mulai ulang?',
+                                          message:
+                                              'Data lama akan disimpan sebagai cadangan lokal. Aplikasi akan dimulai kosong agar Anda dapat membuat akun baru. Koneksi database akan dilepas; data di server tidak dihapus. Cadangan tidak otomatis masuk ke akun baru.',
+                                          button: 'Cadangkan & mulai ulang',
+                                        );
+                                        if (!accepted || !mounted) return;
+                                        setState(() => loading = true);
+                                        try {
+                                          await store.recoverLocalData();
+                                        } catch (_) {
+                                          store.storageError =
+                                              'Pemulihan gagal. Data lama tidak dihapus. Pastikan ruang penyimpanan tersedia, lalu coba kembali.';
+                                        } finally {
+                                          if (mounted) {
+                                            setState(() => loading = false);
+                                          }
+                                        }
+                                      },
+                                      child: const Text(
+                                        'Cadangkan & mulai ulang',
+                                      ),
+                                    ),
+                                  ],
+                                ),
                           ),
                         ),
                       ),

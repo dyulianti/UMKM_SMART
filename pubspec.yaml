@@ -1,7 +1,7 @@
 name: umkm_smart_assistant
 description: UMKM assistant, a modern offline companion for Indonesian UMKM owners.
 publish_to: "none"
-version: 2.0.3+5
+version: 2.0.4+6
 
 environment:
   sdk: ^3.7.0

@@ -116,7 +116,9 @@ void main() {
       await reopened.load();
       expect(reopened.isLoggedIn, isTrue);
       expect(reopened.currentUser?.email, 'rani@contoh.com');
-      final stored = await SharedPreferencesAsync().getString(UmkmStore.storageKey);
+      final stored = await SharedPreferencesAsync().getString(
+        UmkmStore.storageKey,
+      );
       expect(stored, isNot(contains('rahasia123')));
       expect(reopened.users.single.username, 'rani');
       expect(reopened.users.single.email, 'rani@contoh.com');
@@ -593,6 +595,7 @@ void main() {
         clock: () => currentTime,
         persistence: SharedPreferencesAsync(),
       );
+      seedTestData(resetStore);
       final originalSales = resetStore.sales.length;
       resetStore.addExpense(
         category: 'Operasional',

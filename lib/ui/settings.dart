@@ -62,26 +62,24 @@ class SettingsScreen extends StatelessWidget {
                             ],
                           ),
                         ),
-                        OutlinedButton.icon(
-                          key: const ValueKey('settings-switch-account'),
-                          onPressed: () async {
-                            if (await confirm(
-                              context,
-                              title: 'Ganti akun?',
-                              message:
-                                  'Sesi saat ini akan ditutup. Setelahnya, masuk dengan username dan kata sandi akun karyawan.',
-                              button: 'Ganti akun',
-                            )) {
-                              await store.logout();
-                            }
-                          },
-                          icon: const Icon(
-                            Icons.switch_account_outlined,
-                            size: 17,
-                          ),
-                          label: const Text('Ganti akun'),
-                        ),
                       ],
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      key: const ValueKey('settings-switch-account'),
+                      onPressed: () async {
+                        if (await confirm(
+                          context,
+                          title: 'Ganti akun?',
+                          message:
+                              'Sesi saat ini akan ditutup. Setelahnya, masuk dengan username dan kata sandi akun karyawan.',
+                          button: 'Ganti akun',
+                        )) {
+                          await store.logout();
+                        }
+                      },
+                      icon: const Icon(Icons.switch_account_outlined, size: 17),
+                      label: const Text('Ganti akun'),
                     ),
                     const SizedBox(height: 12),
                     SettingsRow(
@@ -250,40 +248,6 @@ class SettingsScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const SectionHeading('Penyimpanan database'),
-                  SettingsRow(
-                    icon: Icons.dns_outlined,
-                    title: 'PHP & MySQL',
-                    subtitle:
-                        store.apiEndpoint.isEmpty
-                            ? 'Belum terhubung · data tetap tersimpan lokal'
-                            : store.apiEndpoint,
-                    onTap: () => _configureDatabase(context, store),
-                  ),
-                  if (store.storageError != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      store.storageError!,
-                      style: const TextStyle(
-                        color: _red,
-                        fontSize: 12,
-                        height: 1.4,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Server berisi satu ruang usaha bersama. Saat tersambung, data server menggantikan data lokal jika database sudah berisi data.',
-                    style: TextStyle(fontSize: 12, color: _muted, height: 1.4),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 22),
-            Panel(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
                   const SectionHeading('Teman perjalanan usahamu'),
                   SettingsRow(
                     icon: Icons.help_outline_rounded,
@@ -300,7 +264,7 @@ class SettingsScreen extends StatelessWidget {
                         () => showAboutDialog(
                           context: context,
                           applicationName: 'UMKM assistant',
-                          applicationVersion: '2.0.3',
+                          applicationVersion: '2.0.4',
                           applicationIcon: ClipRRect(
                             borderRadius: BorderRadius.circular(10),
                             child: Image.asset(
@@ -604,126 +568,6 @@ class _AutoResetSettingsPanelState extends State<_AutoResetSettingsPanel> {
       ),
     );
   }
-}
-
-Future<void> _configureDatabase(BuildContext context, UmkmStore store) async {
-  final endpoint = TextEditingController(text: store.apiEndpoint);
-  final token = TextEditingController();
-  var busy = false;
-  String? errorText;
-  await showDialog<void>(
-    context: context,
-    builder:
-        (dialogContext) => StatefulBuilder(
-          builder:
-              (dialogContext, setDialogState) => AlertDialog(
-                title: const Text('Sambungkan PHP & MySQL'),
-                content: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TextField(
-                        controller: endpoint,
-                        keyboardType: TextInputType.url,
-                        decoration: const InputDecoration(
-                          labelText: 'URL endpoint api.php',
-                          hintText: 'http://10.0.2.2/umkm_api/api.php',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: token,
-                        obscureText: true,
-                        decoration: const InputDecoration(
-                          labelText: 'API token',
-                          hintText: 'Token dari konfigurasi server PHP',
-                          helperText: 'Kosongkan untuk memakai token tersimpan',
-                        ),
-                      ),
-                      if (errorText != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          errorText!,
-                          style: const TextStyle(color: _red, fontSize: 12),
-                        ),
-                      ],
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Pertama kali tersambung: data lokal dikirim jika database kosong; jika sudah berisi data, data server akan dimuat ke perangkat ini.',
-                        style: TextStyle(
-                          color: _muted,
-                          fontSize: 12,
-                          height: 1.4,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: busy ? null : () => Navigator.pop(dialogContext),
-                    child: const Text('Batal'),
-                  ),
-                  if (store.apiEndpoint.isNotEmpty)
-                    TextButton(
-                      onPressed:
-                          busy
-                              ? null
-                              : () async {
-                                await store.disconnectRemote();
-                                if (dialogContext.mounted) {
-                                  Navigator.pop(dialogContext);
-                                }
-                              },
-                      child: const Text('Putuskan'),
-                    ),
-                  FilledButton(
-                    onPressed:
-                        busy
-                            ? null
-                            : () async {
-                              setDialogState(() {
-                                busy = true;
-                                errorText = null;
-                              });
-                              try {
-                                await store.configureRemote(
-                                  endpoint: endpoint.text,
-                                  token: token.text,
-                                );
-                                if (dialogContext.mounted) {
-                                  Navigator.pop(dialogContext);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Database PHP berhasil disambungkan dan disinkronkan.',
-                                      ),
-                                    ),
-                                  );
-                                }
-                              } catch (error) {
-                                setDialogState(() {
-                                  busy = false;
-                                  errorText = error.toString();
-                                });
-                              }
-                            },
-                    child:
-                        busy
-                            ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                            : const Text('Sambungkan & sinkronkan'),
-                  ),
-                ],
-              ),
-        ),
-  );
-  endpoint.dispose();
-  token.dispose();
 }
 
 class _ContactRow extends StatelessWidget {

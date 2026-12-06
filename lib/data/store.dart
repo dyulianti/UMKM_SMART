@@ -8,6 +8,19 @@ import 'midtrans_payments.dart';
 import 'php_database.dart';
 export 'midtrans_payments.dart';
 
+int _storedInt(dynamic value, {int? fallback}) {
+  if (value == null && fallback != null) return fallback;
+  if (value is int) return value;
+  if (value is num && value.isFinite && value == value.roundToDouble()) {
+    return value.toInt();
+  }
+  if (value is String) {
+    final parsed = int.tryParse(value);
+    if (parsed != null) return parsed;
+  }
+  throw const FormatException('Angka dalam data tersimpan tidak valid.');
+}
+
 class UserAccount {
   final String id, name, username, role, passwordHash;
   final String? email;
@@ -141,10 +154,10 @@ class Product {
     id: j['id'],
     name: j['name'],
     category: j['category'],
-    cost: j['cost'],
-    price: j['price'],
-    stock: j['stock'],
-    minStock: j['minStock'],
+    cost: _storedInt(j['cost']),
+    price: _storedInt(j['price']),
+    stock: _storedInt(j['stock']),
+    minStock: _storedInt(j['minStock']),
     photo: j['photo'] as String?,
   );
 }
@@ -170,9 +183,9 @@ class SaleItem {
   factory SaleItem.fromJson(Map<String, dynamic> j) => SaleItem(
     productId: j['productId'],
     name: j['name'],
-    quantity: j['quantity'],
-    price: j['price'],
-    cost: j['cost'],
+    quantity: _storedInt(j['quantity']),
+    price: _storedInt(j['price']),
+    cost: _storedInt(j['cost']),
   );
 }
 
@@ -232,7 +245,7 @@ class Expense {
     id: j['id'],
     category: j['category'],
     note: j['note'],
-    amount: j['amount'],
+    amount: _storedInt(j['amount']),
     date: DateTime.parse(j['date']),
   );
 }
@@ -292,11 +305,14 @@ DateTime _addMonths(DateTime date, int months) {
 
 class UmkmStore extends ChangeNotifier {
   static const storageKey = 'ruang_usaha_v1';
+  static const recoveryBackupPrefix = 'ruang_usaha_recovery_backup_';
   static const sessionUserKey = 'ruang_usaha_session_user_v1';
   static const apiEndpointKey = 'ruang_usaha_api_endpoint_v1';
   static const apiTokenKey = 'ruang_usaha_api_token_v1';
   static const autoResetArchiveKey = 'ruang_usaha_auto_reset_archive_v1';
   final SharedPreferencesAsync? persistence;
+  late final SharedPreferencesAsync _preferences =
+      persistence ?? SharedPreferencesAsync();
   final DateTime Function() clock;
   final PhpDatabase _database;
   final bool _ownsDatabase;
@@ -358,8 +374,9 @@ class UmkmStore extends ChangeNotifier {
   bool get isOwner => currentUser?.role == 'Pemilik';
 
   Future<void> load() async {
-    final prefs = persistence ?? SharedPreferencesAsync();
+    late final SharedPreferencesAsync prefs;
     try {
+      prefs = _preferences;
       final localSnapshot = await prefs.getString(storageKey);
       if (localSnapshot != null) _restoreSnapshot(localSnapshot);
     } catch (error, stackTrace) {
@@ -446,6 +463,42 @@ class UmkmStore extends ChangeNotifier {
         await _syncCloudForOwner(cloudUid, email: owner.email!, password: null);
       }
     }
+  }
+
+  /// Keep the original bytes before replacing unreadable local data.
+  /// A failed backup must never overwrite the original snapshot.
+  Future<void> recoverLocalData() async {
+    if (!loadFailed) return;
+    final prefs = persistence ?? SharedPreferencesAsync();
+    final raw = await prefs.getString(storageKey);
+    if (raw != null) {
+      var backupKey = '$recoveryBackupPrefix${clock().microsecondsSinceEpoch}';
+      while (await prefs.getString(backupKey) != null) {
+        backupKey = '${backupKey}_next';
+      }
+      await prefs.setString(backupKey, raw);
+      if (await prefs.getString(backupKey) != raw) {
+        throw const FormatException('Cadangan belum berhasil disimpan.');
+      }
+    }
+    final empty = UmkmStore(clock: clock);
+    final snapshot = empty._snapshot();
+    empty.dispose();
+    // Disconnect sync before starting fresh so the remote copy stays intact.
+    await ownerCloud?.signOut();
+    _cloudUid = null;
+    _cloudError = null;
+    await prefs.remove(sessionUserKey);
+    await prefs.remove(apiEndpointKey);
+    await prefs.remove(apiTokenKey);
+    await prefs.setString(storageKey, jsonEncode(snapshot));
+    _applySnapshot(snapshot);
+    apiEndpoint = '';
+    _apiToken = '';
+    currentUserId = null;
+    loadFailed = false;
+    storageError = null;
+    notifyListeners();
   }
 
   Future<void> _persistSession(String? userId) async {
@@ -1041,9 +1094,13 @@ class UmkmStore extends ChangeNotifier {
                 .map((e) => UserAccount.fromJson(e as Map<String, dynamic>))
                 .toList()
             : <UserAccount>[];
-    final savedTarget = j['monthlyTarget'] as int;
-    final savedDemo = j['isDemo'] as bool;
-    final savedAutoResetMonths = j['autoResetMonths'] as int? ?? 0;
+    final savedTarget = _storedInt(j['monthlyTarget'], fallback: 5000000);
+    final savedDemo = switch (j['isDemo']) {
+      null || false || 0 || 'false' || '0' => false,
+      true || 1 || 'true' || '1' => true,
+      _ => throw const FormatException('Status data tidak valid'),
+    };
+    final savedAutoResetMonths = _storedInt(j['autoResetMonths'], fallback: 0);
     final savedNextAutoResetAt = DateTime.tryParse(
       j['nextAutoResetAt'] as String? ?? '',
     );
@@ -1051,6 +1108,7 @@ class UmkmStore extends ChangeNotifier {
       j['lastAutoResetAt'] as String? ?? '',
     );
     final savedQrisImage = j['qrisImage'] as String?;
+    final savedVersion = _storedInt(j['version'], fallback: 1);
     profile = savedProfile;
     users
       ..clear()
@@ -1071,7 +1129,7 @@ class UmkmStore extends ChangeNotifier {
     lastAutoResetAt = savedLastAutoResetAt;
     qrisImage = savedQrisImage;
     // Retire only known legacy examples; keep records entered by the user.
-    if ((j['version'] as int? ?? 1) < 3) {
+    if (savedVersion < 3) {
       users.removeWhere(
         (u) =>
             u.id == 'u1' && u.username == 'dewi' && u.verifyPassword('123456'),
@@ -1100,6 +1158,8 @@ class UmkmStore extends ChangeNotifier {
       (persistence ?? SharedPreferencesAsync()).setString(storageKey, snapshot);
 
   void _changed() {
+    // Never replace an unreadable snapshot with partially loaded/empty data.
+    if (loadFailed) return;
     notifyListeners();
     // Serialize writes so rapid stock changes cannot overwrite newer snapshots.
     final snapshot = jsonEncode(_snapshot());

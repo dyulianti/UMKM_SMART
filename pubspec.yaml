@@ -1,7 +1,7 @@
 name: umkm_smart_assistant
-description: Ruang Usaha, a modern offline companion for Indonesian UMKM owners.
+description: UMKM assistant, a modern offline companion for Indonesian UMKM owners.
 publish_to: "none"
-version: 2.0.0+2
+version: 2.0.3+5
 
 environment:
   sdk: ^3.7.0
@@ -31,3 +31,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/branding/umkm-assistant.png

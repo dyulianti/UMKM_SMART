@@ -25,7 +25,10 @@ class BrandMark extends StatelessWidget {
             ),
           ],
         ),
-        child: Icon(Icons.spa_rounded, color: _lime, size: large ? 30 : 21),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(large ? 18 : 11),
+          child: Image.asset('assets/branding/umkm-assistant.png'),
+        ),
       ),
       const SizedBox(width: 10),
       Flexible(
@@ -34,11 +37,11 @@ class BrandMark extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'ruang usaha',
+              'UMKM assistant',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: large ? 27 : 18,
+                fontSize: large ? 25 : 17,
                 fontWeight: FontWeight.w800,
                 letterSpacing: -.7,
                 height: 1.1,

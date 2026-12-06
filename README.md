@@ -1,4 +1,4 @@
-# Ruang Usaha
+# UMKM assistant
 
 UMKM Smart Assistant dengan desain Material 3, warna hijau hutan dan lime,
 serta tata letak adaptif untuk ponsel dan layar lebar. Mendukung Android dan web.
@@ -41,8 +41,10 @@ Pada pemasangan baru, daftarkan akun Pemilik dengan nama, email, username,
 kata sandi, dan nama usaha. Pemilik dapat masuk menggunakan email atau username;
 Kasir masuk menggunakan username dan kata sandi yang dibuat Pemilik melalui
 **Kelola pengguna**. Untuk berganti dari akun Pemilik ke akun Kasir pada perangkat
-yang sama, pilih **Ganti akun**, lalu masuk dengan kredensial Kasir. Akun dan hash
-kata sandi disimpan di data lokal dan ikut tersinkron jika PHP/MySQL terhubung.
+yang sama, pilih **Ganti akun**, lalu masuk dengan kredensial Kasir. Sesi masuk
+disimpan di perangkat agar aplikasi tetap membuka akun setelah dimulai ulang.
+Kata sandi mentah tidak disimpan; aplikasi menyimpan hash lokal, sedangkan akun
+Pemilik juga dapat memakai Firebase Authentication.
 
 ## Firebase Authentication dan Firestore (Android)
 

@@ -288,26 +288,30 @@ class SettingsScreen extends StatelessWidget {
                   SettingsRow(
                     icon: Icons.help_outline_rounded,
                     title: 'Panduan singkat',
-                    subtitle: 'Kenali alur kerja Ruang Usaha',
+                    subtitle: 'Kenali alur kerja UMKM assistant',
                     onTap: () => go(context, const GuideScreen()),
                   ),
                   SettingsRow(
                     icon: Icons.info_outline_rounded,
-                    title: 'Tentang Ruang Usaha',
-                    subtitle: 'UMKM Smart Assistant · versi 2.0',
+                    title: 'Tentang UMKM assistant',
+                    subtitle:
+                        'Teman mengelola produk, penjualan, dan keuangan UMKM.',
                     onTap:
                         () => showAboutDialog(
                           context: context,
-                          applicationName: 'Ruang Usaha',
-                          applicationVersion: '2.0.0',
-                          applicationIcon: const Icon(
-                            Icons.spa_rounded,
-                            color: _green,
-                            size: 36,
+                          applicationName: 'UMKM assistant',
+                          applicationVersion: '2.0.3',
+                          applicationIcon: ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.asset(
+                              'assets/branding/umkm-assistant.png',
+                              width: 40,
+                              height: 40,
+                            ),
                           ),
                           children: [
                             const Text(
-                              'Teman mengelola usaha: katalog produk, pencatatan penjualan, pengeluaran, analisis, dan ide promosi. Dikembangkan sebagai UMKM Smart Assistant.',
+                              'Teman mengelola usaha: katalog produk, pencatatan penjualan, pengeluaran, analisis, dan ide promosi.',
                             ),
                           ],
                         ),

@@ -211,7 +211,7 @@ class _UmkmSmartAssistantState extends State<UmkmSmartAssistant>
     animation: store,
     builder:
         (context, _) => MaterialApp(
-          title: 'Ruang Usaha · UMKM Smart Assistant',
+          title: 'UMKM assistant',
           debugShowCheckedModeBanner: false,
           theme: appTheme(),
           home:

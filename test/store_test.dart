@@ -112,9 +112,12 @@ void main() {
           phone: '',
         ),
       );
-      await fresh.saved;
       final reopened = UmkmStore(clock: () => now);
       await reopened.load();
+      expect(reopened.isLoggedIn, isTrue);
+      expect(reopened.currentUser?.email, 'rani@contoh.com');
+      final stored = await SharedPreferencesAsync().getString(UmkmStore.storageKey);
+      expect(stored, isNot(contains('rahasia123')));
       expect(reopened.users.single.username, 'rani');
       expect(reopened.users.single.email, 'rani@contoh.com');
       expect(reopened.profile.businessName, 'Warung Rani');
@@ -127,6 +130,7 @@ void main() {
         password: 'rahasia123',
       );
       expect(loggedIn.id, reopened.currentUser?.id);
+      await fresh.saved;
       fresh.dispose();
       reopened.dispose();
     },

@@ -610,8 +610,12 @@ class UmkmStore extends ChangeNotifier {
       isDemo = false;
     }
     users.add(user);
-    currentUserId = user.id;
+    // Persist the account before its session so an immediate app close cannot
+    // leave a session pointing to a user that was never saved.
+    await _pending;
+    await _persistSnapshot(jsonEncode(_snapshot()));
     await _persistSession(user.id);
+    currentUserId = user.id;
     _changed();
     return user;
   }

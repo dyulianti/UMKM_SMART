@@ -396,6 +396,11 @@ class _LoginScreenState extends State<LoginScreen> {
                                   icon: const Icon(Icons.person_add_outlined),
                                   label: const Text('Daftar & Masuk'),
                                 ),
+                                const SizedBox(height: 12),
+                                const Text(
+                                  'Sesi masuk tersimpan di perangkat ini; kata sandi tidak disimpan dalam teks biasa. Anda tetap masuk saat membuka kembali aplikasi, sampai Anda keluar atau menghapus data aplikasi.',
+                                  style: TextStyle(fontSize: 12, color: _muted),
+                                ),
                               ],
                             ),
                           ),

@@ -1,6 +1,6 @@
 {
-    "name": "Ruang Usaha",
-    "short_name": "Ruang Usaha",
+    "name": "UMKM assistant",
+    "short_name": "UMKM assistant",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#F6F7F2",
